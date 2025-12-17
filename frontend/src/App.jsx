@@ -58,7 +58,10 @@ function App() {
             }}
           />
 
-          {error && <div className="error-message">{error}</div>}
+          <div className={`error-message ${error ? 'visible' : ''}`}>
+            {error || ' '}
+          </div>
+
 
           <button type="submit" className="generate-btn">
             Generate Website

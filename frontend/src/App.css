@@ -151,7 +151,6 @@
   transform: translateY(0);
 }
 
-/* Powered by badge */
 .powered-by {
   margin-top: 24px;
   font-size: 0.8rem;
@@ -184,12 +183,18 @@
   color: #333;
   z-index: 1;
 }
-/* Inline validation styles */
 .error-message {
-  margin-top: 8px;
-  margin-bottom: 16px;
+  height: 0;
+  overflow: hidden;
   font-size: 0.85rem;
   color: #ff6b6b;
+  transition: all 0.2s ease;
+}
+
+.error-message.visible {
+  height: 20px;
+  margin-top: 8px;
+  margin-bottom: 8px;
 }
 
 .input-error {
