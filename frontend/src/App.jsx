@@ -1,44 +1,78 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import './App.css'
 
 function App() {
   const [figmaUrl, setFigmaUrl] = useState('')
   const [error, setError] = useState('')
+  // Theme state: 'light', 'dark', or 'system'
+  const [theme, setTheme] = useState(localStorage.getItem('theme') || 'system')
+
+  // Theme Logic: Monitors theme state and system preferences
+  useEffect(() => {
+    const root = window.document.documentElement;
+    const applyTheme = (t) => {
+      if (t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+    };
+
+    applyTheme(theme);
+    localStorage.setItem('theme', theme);
+
+    // Listener for system preference changes
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => { if (theme === 'system') applyTheme('system'); };
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, [theme]);
 
   const isValidFigmaUrl = (url) => {
     try {
       const parsed = new URL(url)
       return (
         parsed.hostname.includes('figma.com') &&
-        (parsed.pathname.startsWith('/file/') ||
-          parsed.pathname.startsWith('/design/'))
+        (parsed.pathname.startsWith('/file/') || parsed.pathname.startsWith('/design/'))
       )
-    } catch {
-      return false
-    }
+    } catch { return false }
   }
 
   const handleSubmit = (e) => {
     e.preventDefault()
-
-    if (!figmaUrl.trim()) {
-      setError('Please paste a Figma link.')
-      return
-    }
-
-    if (!isValidFigmaUrl(figmaUrl)) {
-      setError('That does not look like a valid Figma file link.')
-      return
-    }
-
-    setError('')
-    console.log('Submitting:', figmaUrl)
-    // TODO: send to backend
+    if (!figmaUrl.trim()) { setError('Please paste a Figma link.'); return; }
+    if (!isValidFigmaUrl(figmaUrl)) { setError('That does not look like a valid Figma file link.'); return; }
+    setError('');
+    console.log('Submitting:', figmaUrl);
   }
 
   return (
     <div className="app">
-      <button className="login-btn">Sign In</button>
+      {/* HEADER SECTION */}
+      <header className="header">
+        <div className="theme-controls">
+          <button 
+            onClick={() => setTheme('light')} 
+            className={`theme-btn ${theme === 'light' ? 'active' : ''}`}
+            title="Light Mode"
+          >☀️</button>
+          <button 
+            onClick={() => setTheme('dark')} 
+            className={`theme-btn ${theme === 'dark' ? 'active' : ''}`}
+            title="Dark Mode"
+          >🌙</button>
+          <button 
+            onClick={() => setTheme('system')} 
+            className={`theme-btn ${theme === 'system' ? 'active' : ''}`}
+            title="System Preference"
+          >💻</button>
+        </div>
+
+        <div className="auth-group">
+          <button className="login-btn">Sign In</button>
+          <button className="signup-btn">Sign Up</button>
+        </div>
+      </header>
 
       <div className="content">
         <h1 className="logo">
@@ -57,12 +91,9 @@ function App() {
               if (error) setError('')
             }}
           />
-
           <div className={`error-message ${error ? 'visible' : ''}`}>
             {error || ' '}
           </div>
-
-
           <button type="submit" className="generate-btn">
             Generate Website
           </button>

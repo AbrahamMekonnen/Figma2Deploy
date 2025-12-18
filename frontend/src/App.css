@@ -1,6 +1,31 @@
+/* --- CSS Variables for Theme Switching --- */
+:root {
+  --bg-color: #ffffff;
+  --text-primary: #000000;
+  --text-secondary: #666666;
+  --input-bg: rgba(0, 0, 0, 0.03);
+  --border-color: rgba(0, 0, 0, 0.1);
+  --header-btn-bg: rgba(0, 0, 0, 0.05);
+  --glow-opacity-top: 0.04;
+  --glow-opacity-bottom: 0.02;
+}
+
+/* Appended when Dark Mode is active */
+html.dark {
+  --bg-color: #000000;
+  --text-primary: #ffffff;
+  --text-secondary: #999999;
+  --input-bg: rgba(255, 255, 255, 0.03);
+  --border-color: rgba(255, 255, 255, 0.1);
+  --header-btn-bg: rgba(255, 255, 255, 0.05);
+  --glow-opacity-top: 0.08;
+  --glow-opacity-bottom: 0.05;
+}
+
 .app {
   min-height: 100vh;
-  background: #000;
+  background: var(--bg-color);
+  color: var(--text-primary);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -8,9 +33,10 @@
   justify-content: center;
   padding: 40px;
   overflow: hidden;
+  transition: background 0.3s ease, color 0.3s ease;
 }
 
-/* Subtle background glow */
+/* --- Background Glows --- */
 .app::before {
   content: '';
   position: absolute;
@@ -19,7 +45,7 @@
   transform: translateX(-50%);
   width: 800px;
   height: 800px;
-  background: radial-gradient(circle, rgba(0, 217, 255, 0.08) 0%, transparent 60%);
+  background: radial-gradient(circle, rgba(0, 217, 255, var(--glow-opacity-top)) 0%, transparent 60%);
   pointer-events: none;
 }
 
@@ -31,35 +57,94 @@
   transform: translateX(-50%);
   width: 600px;
   height: 600px;
-  background: radial-gradient(circle, rgba(0, 102, 255, 0.05) 0%, transparent 60%);
+  background: radial-gradient(circle, rgba(0, 102, 255, var(--glow-opacity-bottom)) 0%, transparent 60%);
   pointer-events: none;
 }
 
-/* Login button */
-.login-btn {
+/* --- Header & Navigation --- */
+.header {
   position: absolute;
-  top: 24px;
-  right: 24px;
-  padding: 10px 20px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  color: #999;
-  font-size: 0.85rem;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 24px 40px;
+  z-index: 10;
+}
+
+/* Theme Switcher (Left) */
+.theme-controls {
+  display: flex;
+  background: var(--input-bg);
+  border: 1px solid var(--border-color);
+  padding: 4px;
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.theme-btn {
+  background: transparent;
+  border: none;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  font-family: inherit;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  transition: all 0.2s;
+  opacity: 0.5;
+}
+
+.theme-btn.active {
+  opacity: 1;
+  background: var(--header-btn-bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+/* Auth Group (Right) */
+.auth-group {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.login-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 10px 20px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
   font-weight: 500;
-  transition: all 0.2s ease;
-  z-index: 1;
+  cursor: pointer;
+  transition: color 0.2s;
 }
 
 .login-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--text-primary);
 }
 
-/* Main content */
+.signup-btn {
+  background: var(--header-btn-bg);
+  border: 1px solid var(--border-color);
+  padding: 10px 20px;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.signup-btn:hover {
+  background: var(--text-primary);
+  color: var(--bg-color);
+}
+
+/* --- Main Content --- */
 .content {
   z-index: 1;
   display: flex;
@@ -67,7 +152,6 @@
   align-items: center;
 }
 
-/* Logo */
 .logo {
   font-size: 2.8rem;
   font-weight: 700;
@@ -89,15 +173,14 @@
   50% { background-position: 100% center; }
 }
 
-/* Tagline */
 .tagline {
-  color: #666;
+  color: var(--text-secondary);
   margin-bottom: 48px;
   font-size: 1.05rem;
   font-weight: 400;
 }
 
-/* Form */
+/* --- Form --- */
 .form-container {
   width: 100%;
   max-width: 480px;
@@ -106,57 +189,63 @@
 .url-input {
   width: 100%;
   padding: 18px 22px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--input-bg);
+  border: 1px solid var(--border-color);
   border-radius: 12px;
-  color: #fff;
+  color: var(--text-primary);
   font-size: 1rem;
   margin-bottom: 16px;
   font-family: inherit;
   transition: all 0.2s ease;
-}
-
-.url-input::placeholder {
-  color: #444;
+  box-sizing: border-box;
 }
 
 .url-input:focus {
   outline: none;
   border-color: rgba(0, 217, 255, 0.5);
   box-shadow: 0 0 0 4px rgba(0, 217, 255, 0.1);
-  background: rgba(255, 255, 255, 0.05);
 }
 
-/* Generate button */
 .generate-btn {
   width: 100%;
   padding: 18px;
-  background: linear-gradient(135deg, #fff 0%, #e8e8e8 100%);
+  background: var(--text-primary);
+  color: var(--bg-color);
   border: none;
   border-radius: 12px;
-  color: #000;
   font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
-  font-family: inherit;
   transition: all 0.2s ease;
 }
 
 .generate-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 30px rgba(255, 255, 255, 0.15);
+  opacity: 0.9;
 }
 
-.generate-btn:active {
-  transform: translateY(0);
+/* --- Feedback & Footer --- */
+.error-message {
+  height: 0;
+  overflow: hidden;
+  font-size: 0.85rem;
+  color: #ff6b6b;
+  transition: all 0.2s ease;
+}
+
+.error-message.visible {
+  height: 20px;
+  margin-top: 8px;
+  margin-bottom: 8px;
 }
 
 .powered-by {
   margin-top: 24px;
   font-size: 0.8rem;
-  color: #444;
+  color: var(--text-secondary);
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .powered-by .dot {
@@ -172,7 +261,6 @@
   50% { opacity: 1; }
 }
 
-/* Footer */
 .footer {
   position: absolute;
   bottom: 20px;
@@ -180,36 +268,16 @@
   right: 0;
   text-align: center;
   font-size: 0.75rem;
-  color: #333;
   z-index: 1;
 }
-.error-message {
-  height: 0;
-  overflow: hidden;
-  font-size: 0.85rem;
-  color: #ff6b6b;
-  transition: all 0.2s ease;
-}
-
-.error-message.visible {
-  height: 20px;
-  margin-top: 8px;
-  margin-bottom: 8px;
-}
-
-.input-error {
-  border-color: rgba(255, 107, 107, 0.6);
-  box-shadow: 0 0 0 4px rgba(255, 107, 107, 0.15);
-}
-
 
 .footer a {
-  color: #444;
+  color: var(--text-secondary);
   text-decoration: none;
   margin: 0 12px;
   transition: color 0.2s;
 }
 
 .footer a:hover {
-  color: #666;
+  color: var(--text-primary);
 }
