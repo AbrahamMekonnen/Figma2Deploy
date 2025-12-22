@@ -38,13 +38,35 @@ function App() {
     } catch { return false }
   }
 
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    if (!figmaUrl.trim()) { setError('Please paste a Figma link.'); return; }
-    if (!isValidFigmaUrl(figmaUrl)) { setError('That does not look like a valid Figma file link.'); return; }
-    setError('');
-    console.log('Submitting:', figmaUrl);
+  const handleSubmit = async (e) => {
+  e.preventDefault()
+  if (!figmaUrl.trim()) { setError('Please paste a Figma link.'); return; }
+  if (!isValidFigmaUrl(figmaUrl)) { setError('That does not look like a valid Figma file link.'); return; }
+  setError('');
+  
+  try {
+    // Call your FastAPI backend
+    const response = await fetch('http://localhost:8000/generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: figmaUrl })
+    });
+    
+    const data = await response.json();
+    
+    if (response.ok) {
+      console.log('Success!', data);
+      alert(`✅ Success! Job ID: ${data.job_id}\nFile: ${data.file_name}\n${data.message}`);
+    } else {
+      setError(data.detail || 'Something went wrong');
+    }
+  } catch (error) {
+    setError('Failed to connect to backend');
+    console.error(error);
   }
+}
 
   return (
     <div className="app">
