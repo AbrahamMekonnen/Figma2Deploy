@@ -8,6 +8,7 @@
   --header-btn-bg: rgba(0, 0, 0, 0.05);
   --glow-opacity-top: 0.04;
   --glow-opacity-bottom: 0.02;
+  --ai-card-bg: #f9fafb;
 }
 
 /* Appended when Dark Mode is active */
@@ -20,6 +21,7 @@ html.dark {
   --header-btn-bg: rgba(255, 255, 255, 0.05);
   --glow-opacity-top: 0.08;
   --glow-opacity-bottom: 0.05;
+  --ai-card-bg: #111111;
 }
 
 .app {
@@ -32,7 +34,7 @@ html.dark {
   align-items: center;
   justify-content: center;
   padding: 40px;
-  overflow: hidden;
+  overflow-x: hidden;
   transition: background 0.3s ease, color 0.3s ease;
 }
 
@@ -49,18 +51,6 @@ html.dark {
   pointer-events: none;
 }
 
-.app::after {
-  content: '';
-  position: absolute;
-  bottom: -60%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 600px;
-  height: 600px;
-  background: radial-gradient(circle, rgba(0, 102, 255, var(--glow-opacity-bottom)) 0%, transparent 60%);
-  pointer-events: none;
-}
-
 /* --- Header & Navigation --- */
 .header {
   position: absolute;
@@ -74,7 +64,6 @@ html.dark {
   z-index: 10;
 }
 
-/* Theme Switcher (Left) */
 .theme-controls {
   display: flex;
   background: var(--input-bg);
@@ -102,61 +91,21 @@ html.dark {
 .theme-btn.active {
   opacity: 1;
   background: var(--header-btn-bg);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
-/* Auth Group (Right) */
-.auth-group {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.login-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  padding: 10px 20px;
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.2s;
-}
-
-.login-btn:hover {
-  color: var(--text-primary);
-}
-
-.signup-btn {
-  background: var(--header-btn-bg);
-  border: 1px solid var(--border-color);
-  padding: 10px 20px;
-  border-radius: 8px;
-  color: var(--text-primary);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.signup-btn:hover {
-  background: var(--text-primary);
-  color: var(--bg-color);
-}
-
-/* --- Main Content --- */
+/* --- Content Section --- */
 .content {
   z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: 100%;
 }
 
 .logo {
   font-size: 2.8rem;
   font-weight: 700;
   margin-bottom: 16px;
-  letter-spacing: -0.02em;
 }
 
 .logo span {
@@ -169,18 +118,10 @@ html.dark {
 }
 
 @keyframes shimmer {
-  0%, 100% { background-position: 0% center; }
-  50% { background-position: 100% center; }
+  0% { background-position: 0% center; }
+  100% { background-position: 200% center; }
 }
 
-.tagline {
-  color: var(--text-secondary);
-  margin-bottom: 48px;
-  font-size: 1.05rem;
-  font-weight: 400;
-}
-
-/* --- Form --- */
 .form-container {
   width: 100%;
   max-width: 480px;
@@ -193,17 +134,8 @@ html.dark {
   border: 1px solid var(--border-color);
   border-radius: 12px;
   color: var(--text-primary);
-  font-size: 1rem;
   margin-bottom: 16px;
-  font-family: inherit;
-  transition: all 0.2s ease;
   box-sizing: border-box;
-}
-
-.url-input:focus {
-  outline: none;
-  border-color: rgba(0, 217, 255, 0.5);
-  box-shadow: 0 0 0 4px rgba(0, 217, 255, 0.1);
 }
 
 .generate-btn {
@@ -213,71 +145,83 @@ html.dark {
   color: var(--bg-color);
   border: none;
   border-radius: 12px;
-  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform 0.2s;
 }
 
-.generate-btn:hover {
-  transform: translateY(-2px);
-  opacity: 0.9;
+.generate-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
-/* --- Feedback & Footer --- */
-.error-message {
-  height: 0;
-  overflow: hidden;
-  font-size: 0.85rem;
-  color: #ff6b6b;
-  transition: all 0.2s ease;
+/* --- AI Results Area --- */
+.results-area {
+  margin-top: 2.5rem;
+  width: 100%;
+  max-width: 600px;
+  animation: slideUp 0.5s ease-out;
 }
 
-.error-message.visible {
-  height: 20px;
-  margin-top: 8px;
-  margin-bottom: 8px;
+.success-banner {
+  color: #10b981;
+  font-weight: 600;
+  margin-bottom: 1rem;
+  text-align: center;
 }
 
-.powered-by {
-  margin-top: 24px;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
+.ai-card {
+  background: var(--ai-card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 1.5rem;
+  text-align: left;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+}
+
+.ai-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  margin-bottom: 1.2rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.8rem;
 }
 
-.powered-by .dot {
-  width: 6px;
-  height: 6px;
-  background: #00d9ff;
-  border-radius: 50%;
-  animation: pulse 2s ease-in-out infinite;
+.ai-header h3 {
+  margin: 0;
+  font-size: 0.85rem;
+  letter-spacing: 0.05em;
+  color: #6366f1;
+  text-transform: uppercase;
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 1; }
-}
-
-.footer {
-  position: absolute;
-  bottom: 20px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 0.75rem;
-  z-index: 1;
-}
-
-.footer a {
-  color: var(--text-secondary);
-  text-decoration: none;
-  margin: 0 12px;
-  transition: color 0.2s;
-}
-
-.footer a:hover {
+.ai-body {
+  font-size: 0.95rem;
+  line-height: 1.7;
   color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.next-btn {
+  margin-top: 1.5rem;
+  width: 100%;
+  background: #6366f1;
+  color: white;
+  border: none;
+  padding: 16px;
+  border-radius: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.next-btn:hover {
+  background: #4f46e5;
+  transform: scale(1.02);
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(30px); }
+  to { opacity: 1; transform: translateY(0); }
 }
