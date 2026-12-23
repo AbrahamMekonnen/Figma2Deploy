@@ -5,6 +5,7 @@ layout make small differences normal. It is reported and never blocks a site.
 """
 import asyncio
 import logging
+import os
 import socket
 from pathlib import Path
 
@@ -68,7 +69,7 @@ async def capture(built: Path, pages: list[tuple[str, int, Path]]) -> None:
     try:
         await _wait(port)
         async with async_playwright() as p:
-            browser = await p.chromium.launch()
+            browser = await p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or None)
             for route, width, file in pages:
                 page = await browser.new_page(viewport={"width": width, "height": 900})
 

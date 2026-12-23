@@ -177,6 +177,63 @@ describe.each(PAGES)("$route", ({ file, texts }) => {
 """
 
 
+FORMS_TEST = """// @vitest-environment jsdom
+// Every form sends what the visitor typed, and shows the answer.
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+const FORMS = %s;
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const SAMPLES = { email: "ada@example.com", tel: "5550100", number: "3" };
+
+function fill(field, type) {
+  if (type === "checkbox") return field.click();
+  const value = field.localName === "select" ? field.options[field.options.length - 1].value : (SAMPLES[type] ?? "Hello");
+  // Through the prototype, so that React notices the change in controlled fields too.
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set.call(field, value);
+  field.dispatchEvent(new Event(field.localName === "select" ? "change" : "input", { bubbles: true }));
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe.each(FORMS)("$name", ({ name, file, fields, props }) => {
+  test("sends every field and shows the answer", async () => {
+    const send = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, message: "Received." }) }));
+    vi.stubGlobal("fetch", send);
+    const { default: Component } = await import(`../${file}`);
+    const root = document.body.appendChild(document.createElement("div"));
+    await act(async () => createRoot(root).render(createElement(Component, props)));
+
+    for (const field of fields) {
+      const element = root.querySelector(`[name="${field.name}"]`);
+      expect(element, `${file}: no input with name="${field.name}"`).not.toBeNull();
+      await act(async () => fill(element, field.type));
+    }
+    await act(async () => root.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+
+    expect(send, `${file}: submitting the form sends nothing`).toHaveBeenCalledTimes(1);
+    const [url, { body }] = send.mock.calls[0];
+    expect(url, file).toBe(`/api/forms/${name}`);
+    for (const field of fields) expect(JSON.parse(body), `${file}: ${field.name} is not sent`).toHaveProperty(field.name);
+    expect(root.textContent, `${file}: the answer to the visitor is not shown`).toContain("Received.");
+  });
+});
+"""
+
+
+def forms_test(plan: ArchitecturePlan) -> str:
+    samples = {"string": "Text", "number": 1, "boolean": True, "string[]": ["Text"]}
+    forms = [
+        {"name": c.form_name, "file": f"components/{c.name}.tsx", "fields": [f.model_dump() for f in c.form],
+         "props": {p.name: samples[p.type] for p in c.props}}
+        for c in plan.components if c.form
+    ]
+    return FORMS_TEST % json.dumps(forms, indent=2)
+
+
 def forms_route(plan: ArchitecturePlan) -> str:
     forms = {c.form_name: [f.model_dump() for f in c.form] for c in plan.components if c.form}
     return FORMS_ROUTE % json.dumps(forms, indent=2)

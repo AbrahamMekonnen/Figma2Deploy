@@ -12,15 +12,16 @@ DESCRIPTION = {
 PLAN = {
     "title": "Beanhouse", "description": "A \"cozy\" coffee shop",
     "pages": [
-        {"id": "1:1", "components": ["Navbar", "Hero", "Newsletter"]},
-        {"id": "2:1", "components": ["Navbar", "DrinkCard"]},
+        {"id": "1:1", "label": "Home", "components": ["Navbar", "Hero", "ContactForm", "Newsletter"]},
+        {"id": "2:1", "label": "Menu", "components": ["Navbar", "Drinks"]},
         {"id": "9:9", "components": []},  # invented page
     ],
     "components": [
         {"name": "Navbar", "description": "Site navigation", "node_ids": ["1:10", "2:10"], "props": []},
         {"name": "Hero", "description": "Headline", "node_ids": ["1:20"], "props": []},
-        {"name": "DrinkCard", "description": "One drink", "node_ids": ["2:3", "2:4"],
-         "props": [{"name": "name", "type": "string"}, {"name": "price", "type": "string"}]},
+        {"name": "Drinks", "description": "The drinks", "node_ids": ["2:20"], "data_path": "/drinks"},
+        {"name": "ContactForm", "description": "Send a message", "node_ids": ["1:40"],
+         "form": [{"name": "email", "type": "email", "required": True}, {"name": "message", "type": "textarea", "required": True}]},
         {"name": "Newsletter", "description": "Not in the design", "node_ids": ["7:7"]},  # invented component
     ],
 }
@@ -48,44 +49,84 @@ HERO = """export default function Hero() {
   );
 }"""
 
-CARD = """export default function DrinkCard({ name, price }: { name: string; price: string }) {
+DRINKS = """import { getData } from "@/lib/api";
+
+const fallback = [
+  { name: "Espresso", price: "$3" },
+  { name: "Cortado", price: "$4" },
+];
+
+export default async function Drinks() {
+  const drinks = await getData("/drinks", fallback);
   return (
-    <article className="rounded-[12px] bg-[#fef3c7] p-[24px]">
-      <h2 className="text-[18px] font-semibold">{name}</h2>
-      <p>{price}</p>
-    </article>
+    <main className="flex gap-[24px]">
+      {drinks.map((drink) => (
+        <article key={drink.name} className="rounded-[12px] bg-[#fef3c7] p-[24px]">
+          <h2 className="text-[18px] font-semibold">{drink.name}</h2>
+          <p>{drink.price}</p>
+        </article>
+      ))}
+    </main>
   );
 }"""
 
-HOME = """import Hero from "@/components/Hero";
+CONTACT = """"use client";
+
+import { useState, type FormEvent } from "react";
+import { submitForm } from "@/lib/forms";
+
+export default function ContactForm() {
+  const [message, setMessage] = useState("");
+  const [sending, setSending] = useState(false);
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSending(true);
+    const result = await submitForm("contact-form", new FormData(event.currentTarget));
+    setMessage(result.message);
+    setSending(false);
+  }
+
+  return (
+    <section>
+      <h2 className="text-[24px] font-bold">Say hello</h2>
+      <form onSubmit={send} className="flex flex-col gap-[12px]">
+        <label>Email<input name="email" type="email" required /></label>
+        <label>Message<textarea name="message" required /></label>
+        <button disabled={sending}>Send</button>
+        <p role="status">{message}</p>
+      </form>
+    </section>
+  );
+}"""
+
+HOME = """import ContactForm from "@/components/ContactForm";
+import Hero from "@/components/Hero";
 import Navbar from "@/components/Navbar";
 
 export default function Page() {
   return (
     <>
       <Navbar />
-      <main><Hero /></main>
+      <main><Hero /><ContactForm /></main>
     </>
   );
 }"""
 
-MENU = """import DrinkCard from "@/components/DrinkCard";
+MENU = """import Drinks from "@/components/Drinks";
 import Navbar from "@/components/Navbar";
 
 export default function Page() {
   return (
     <>
       <Navbar />
-      <main className="flex gap-[24px]">
-        <DrinkCard name="Espresso" price="$3" />
-        <DrinkCard name="Cortado" price="$4" />
-      </main>
+      <Drinks />
     </>
   );
 }"""
 
 FILES = {
-    "components/Navbar.tsx": NAVBAR, "components/Hero.tsx": HERO, "components/DrinkCard.tsx": CARD,
+    "components/Navbar.tsx": NAVBAR, "components/Hero.tsx": HERO, "components/Drinks.tsx": DRINKS, "components/ContactForm.tsx": CONTACT,
     "app/page.tsx": HOME, "app/menu/page.tsx": MENU,
 }
 

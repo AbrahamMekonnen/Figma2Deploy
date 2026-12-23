@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from agents.architecture_planner.main import ArchitecturePlanner
+from agents.architecture_planner.main import ArchitecturePlanner, check_plan
 from agents.code_generator.main import CodeGenerator
 from agents.deployer.main import Deployer
 from agents.deployer.vercel_client import VercelClient, VercelError
@@ -39,9 +39,23 @@ class PassingToolchain:
 async def test_planner_drops_what_the_design_does_not_have(settings, store):
     await run_until_generated(settings, store, FakeLLM())
     plan = store.read_model("architecture_plan.json", ArchitecturePlan)
-    assert [c.name for c in plan.components] == ["Navbar", "Hero", "DrinkCard"]
-    assert [(r.path, r.components) for r in plan.routes] == [("/", ["Navbar", "Hero"]), ("/menu", ["Navbar", "DrinkCard"])]
+    assert [c.name for c in plan.components] == ["Navbar", "Hero", "Drinks", "ContactForm"]
+    assert [(r.path, r.components) for r in plan.routes] == [("/", ["Navbar", "Hero", "ContactForm"]), ("/menu", ["Navbar", "Drinks"])]
     assert any("Newsletter" in d for d in plan.dropped) and any("9:9" in d for d in plan.dropped)
+
+
+def test_sign_in_forms_are_drawn_but_not_connected(store):
+    from agents.design_interpreter.figma_parser import compact, find_pages
+    from shared.schemas import PageSpec
+
+    tree = compact(find_pages(coffee_shop())[0])
+    spec = DesignSpec(name="x", pages=[PageSpec(id="1:1", name="Home", route="/", tree=tree)])
+    raw = {
+        "pages": [{"id": "1:1", "components": ["Login"]}],
+        "components": [{"name": "Login", "node_ids": ["1:40"], "form": [{"name": "email"}, {"name": "password", "type": "password"}]}],
+    }
+    plan = check_plan(raw, spec)
+    assert plan.components[0].form == [] and "sign-in" in plan.dropped[0]
 
 
 # --- Generator ---
@@ -86,6 +100,20 @@ async def test_extra_files_are_reported(settings, store):
     await run_until_generated(settings, store, FakeLLM())
     store.write_file("app/api/route.ts", "export const GET = () => {}")
     assert "app/api/route.ts" in check_conformance(store, store.read_model("architecture_plan.json", ArchitecturePlan))
+
+
+@pytest.mark.parametrize(
+    "path, code, problem",
+    [
+        ("components/ContactForm.tsx", "export default function ContactForm() { return <form /> }", "not connected"),
+        ("components/Drinks.tsx", "export default function Drinks() { return null }", "not loaded"),
+        ("components/Hero.tsx", 'import { submitForm } from "@/lib/forms";\nexport default function Hero() { return null }', "not allowed"),
+    ],
+)
+async def test_behavior_in_the_plan_must_be_in_the_code(settings, store, path, code, problem):
+    await run_until_generated(settings, store, FakeLLM(first={path: code}))
+    errors = check_conformance(store, store.read_model("architecture_plan.json", ArchitecturePlan))
+    assert any(problem in m for m in errors[path])
 
 
 async def test_text_coverage(settings, store):

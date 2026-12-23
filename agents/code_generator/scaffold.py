@@ -13,6 +13,7 @@ STATIC_CODE = {"app/layout.tsx", "app/not-found.tsx", "app/error.tsx", "app/api/
 def page_file(route: str) -> str:
     return "app/page.tsx" if route == "/" else f"app{route}/page.tsx"
 
+
 NEXT_CONFIG = """/** @type {import('next').NextConfig} */
 const nextConfig = {};
 
@@ -104,6 +105,7 @@ def scaffold(plan: ArchitecturePlan, spec: DesignSpec, toolchain: Path) -> dict[
     if any(c.form for c in plan.components):
         files["lib/forms.ts"] = site_files.LIB_FORMS
         files["app/api/forms/[form]/route.ts"] = site_files.forms_route(plan)
+        files["tests/forms.test.mjs"] = site_files.forms_test(plan)
     if any(c.data_path for c in plan.components):
         files["lib/api.ts"] = site_files.LIB_API
     if (env := site_files.env_example(plan)).strip():

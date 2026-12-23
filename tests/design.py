@@ -51,7 +51,11 @@ def coffee_shop() -> dict:
         ],
         (0, 72, 1440, 480), fill="78350f", itemSpacing=24,
     )
-    home = frame("1:1", "Home", [navbar(1), hero], (0, 0, 1440, 900), fill="ffffff")
+    contact = frame(
+        "1:40", "Contact", [text("1:41", "Say hello", 24, 700), text("1:42", "Email"), text("1:43", "Message"), text("1:44", "Send")],
+        (0, 552, 1440, 300), itemSpacing=12,
+    )
+    home = frame("1:1", "Home", [navbar(1), hero, contact], (0, 0, 1440, 900), fill="ffffff")
     drinks = frame("2:20", "Drinks", [card("2:3", "Espresso", "$3"), card("2:4", "Cortado", "$4")], (0, 72, 1440, 400), layout="HORIZONTAL", itemSpacing=24)
     menu = frame("2:1", "Menu page", [navbar(2), drinks], (1600, 0, 1440, 900), fill="ffffff")
     return {"name": "Beanhouse", "document": {"id": "0:0", "type": "DOCUMENT", "children": [{"id": "0:1", "type": "CANVAS", "name": "Page 1", "children": [home, menu]}]}}

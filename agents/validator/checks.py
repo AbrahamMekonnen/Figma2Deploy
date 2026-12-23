@@ -140,8 +140,8 @@ class Toolchain:
 
 async def start(cwd: Path, tool: str, *args: str) -> asyncio.subprocess.Process:
     env = {
-        "PATH": os.environ.get("PATH", ""), "HOME": str(cwd), "NODE_ENV": "production", "CI": "1",
-        "NEXT_TELEMETRY_DISABLED": "1", "NO_COLOR": "1",
+        "PATH": os.environ.get("PATH", ""), "HOME": str(cwd), "NODE_ENV": "test" if tool == "vitest" else "production",
+        "CI": "1", "NEXT_TELEMETRY_DISABLED": "1", "NO_COLOR": "1",
     }
     return await asyncio.create_subprocess_exec(
         str(cwd / "node_modules" / ".bin" / tool), *args, cwd=cwd, env=env,

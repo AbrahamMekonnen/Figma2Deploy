@@ -18,7 +18,7 @@ from shared.bus import KafkaBus, MemoryBus
 from shared.config import ROOT
 from shared.schemas import Topic
 from tests.design import coffee_shop
-from tests.fakes import FakeLLM
+from tests.fakes import FILES, FakeLLM
 from tests.test_agents import PassingToolchain
 
 
@@ -111,19 +111,25 @@ def test_progress_never_goes_backwards(tmp_path):
 @pytest.mark.build
 @pytest.mark.skipif(not (ROOT / "toolchain/node_modules").exists(), reason="run `npm ci --ignore-scripts` in toolchain/")
 async def test_real_build_with_repairs(settings):
-    """tsc and `next build` for real. Two files start out broken and must be repaired."""
+    """The whole toolchain for real. One file is broken for each kind of check."""
     llm = FakeLLM(
         first={
-            "components/Hero.tsx": 'import { motion } from "framer-motion";\nexport default function Hero() { return <motion.h1 /> }',
-            "app/menu/page.tsx": 'import DrinkCard from "@/components/DrinkCard";\n\nexport default function Page() { return <DrinkCard title="Espresso" /> }',
+            "components/Hero.tsx": 'import { motion } from "framer-motion";\nexport default function Hero() { return <motion.h1 /> }',  # plan
+            "app/menu/page.tsx": FILES["app/menu/page.tsx"].replace("<Drinks />", '<Drinks title="x" />'),  # types
+            "components/Navbar.tsx": FILES["components/Navbar.tsx"].replace('<Link href="/">Home</Link>', '<a href="/">Home</a>'),  # lint
+            "components/ContactForm.tsx": FILES["components/ContactForm.tsx"].replace("<label>Email<", "<label>E-mail<").replace("Say hello", ""),
+            "components/Drinks.tsx": FILES["components/Drinks.tsx"].replace("{drink.name}</h2>", "</h2>"),  # tests
         }
     )
     async with running(settings, shared_memory_bus(), llm) as client:
         started = await client.post("/pipelines", json={"figma_json": coffee_shop()})
-        state = await finish(client, started.json()["id"], 400)
+        state = await finish(client, started.json()["id"], 500)
+        details = state["details"]
         assert state["stage"] == "completed", state
-        assert llm.fixed == ["components/Hero.tsx", "app/menu/page.tsx"]
-        assert state["details"]["fix_attempts"] == 2 and state["details"]["text_coverage"] == 1.0
+        assert details["checks"] == {"conformance": True, "types": True, "lint": True, "tests": True, "build": True}
+        assert llm.fixed[:3] == ["components/Hero.tsx", "app/menu/page.tsx", "components/Navbar.tsx"]
+        assert "components/Drinks.tsx" in llm.fixed[3:]
+        assert details["test_coverage"] >= 0.9
 
 
 @pytest.mark.kafka

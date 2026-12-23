@@ -22,7 +22,7 @@ def interpret(topic: Topic, event: dict) -> tuple[str, dict]:
         keys = ("pages", "assets", "routes", "components", "files")
         return NEXT_STAGE[topic], {k: event[k] for k in keys if k in event}
     if topic is Topic.VALIDATION_RESULT:
-        details = {k: event.get(k) for k in ("fix_attempts", "text_coverage")}
+        details = {k: event.get(k) for k in ("checks", "fix_attempts", "text_coverage", "test_coverage", "visual_match")}
         if event.get("success"):
             return "deploying", details
         errors = event.get("errors") or []
