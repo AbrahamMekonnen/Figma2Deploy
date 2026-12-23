@@ -1,0 +1,99 @@
+x-agent: &agent
+  build: .
+  restart: unless-stopped
+  volumes: [data:/data]
+  depends_on:
+    topics:
+      condition: service_completed_successfully
+
+x-kafka-env: &kafka-env
+  KAFKA_BROKER: kafka:9092
+
+x-llm-env: &llm-env
+  <<: *kafka-env
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  GROQ_MODEL: ${GROQ_MODEL:-}
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  topics:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    # Three partitions, so up to three copies of an agent can share the work.
+    command:
+      - |
+        for topic in figma_ingest design_spec architecture_plan code_generated validation_result deploy_events dead_letter; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$topic --partitions 3 || exit 1
+        done
+
+  api:
+    <<: *agent
+    ports: ["127.0.0.1:8001:8001"]
+    environment:
+      <<: *kafka-env
+      FIGMA_TOKEN: ${FIGMA_TOKEN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+
+  design-interpreter:
+    <<: *agent
+    command: python -m agents.design_interpreter.main
+    environment:
+      <<: *llm-env
+      FIGMA_TOKEN: ${FIGMA_TOKEN:-}
+
+  architecture-planner:
+    <<: *agent
+    command: python -m agents.architecture_planner.main
+    environment: *llm-env
+
+  code-generator:
+    <<: *agent
+    command: python -m agents.code_generator.main
+    environment: *llm-env
+
+  # Builds generated code, so it never receives the Figma, Vercel or GitHub tokens.
+  validator:
+    <<: *agent
+    build:
+      context: .
+      target: validator
+    environment:
+      <<: *llm-env
+      MAX_FIX_ATTEMPTS: ${MAX_FIX_ATTEMPTS:-3}
+
+  deployer:
+    <<: *agent
+    command: python -m agents.deployer.main
+    environment:
+      <<: *kafka-env
+      VERCEL_TOKEN: ${VERCEL_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-}
+
+volumes:
+  data:
