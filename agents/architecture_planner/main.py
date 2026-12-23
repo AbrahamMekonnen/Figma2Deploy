@@ -11,7 +11,7 @@ from agents.design_interpreter.figma_parser import prune, walk
 from shared.agent import Agent, main
 from shared.llm import LLM, LLMClient, LLMError, parse_json
 from shared.schemas import (
-    ArchitecturePlan, ArchitecturePlanReady, ComponentPlan, DesignSpec, DesignSpecReady, Prop, RoutePlan, Topic,
+    ArchitecturePlan, ArchitecturePlanReady, ComponentPlan, DesignSpec, DesignSpecReady, FormField, Prop, RoutePlan, Topic,
 )
 from shared.storage import PipelineStore
 
@@ -36,19 +36,27 @@ Rules:
 - If the same block appears on several pages, plan it once and use it on each page.
 - props: only what differs between occurrences. Types: string, number, boolean, string[]. No props for a component used once.
 - interactive: true only if it needs state or event handlers, such as a menu or form.
+- form: only for a component with input fields. List each field that the design shows. Types: text, email, tel, number, textarea, select, checkbox.
+- data_path: only for content that clearly changes over time, such as statistics or a product list. A short path like "/products". Not for ordinary marketing text.
+- Every component is used by at least one page. Components do not contain each other.
+- label: what a navigation menu would call the page, taken from the design where it has one.
 - A page lists, from top to bottom, the components that it places directly.
 
 Answer with JSON only:
 {{"title": "...", "description": "one sentence for search engines",
- "pages": [{{"id": "1:2", "components": ["Navbar", "Hero"]}}],
+ "pages": [{{"id": "1:2", "label": "Home", "components": ["Navbar", "Hero"]}}],
  "components": [{{"name": "Navbar", "description": "...", "node_ids": ["1:3"], "interactive": false,
-   "props": [{{"name": "label", "type": "string", "optional": false}}]}}]}}"""
+   "props": [{{"name": "label", "type": "string", "optional": false}}], "form": [], "data_path": null}},
+  {{"name": "ContactForm", "description": "...", "node_ids": ["1:9"], "interactive": true, "props": [],
+   "form": [{{"name": "email", "type": "email", "required": true}}], "data_path": null}}]}}"""
 
 NAME = re.compile(r"^[A-Z][A-Za-z0-9]{1,40}$")
 PROP = re.compile(r"^[a-z][A-Za-z0-9]{0,40}$")
 PROP_TYPES = {"string", "number", "boolean", "string[]"}
 RESERVED = {"Image", "Link", "Head", "Script", "Page", "Layout", "RootLayout", "Fragment"}
 RESERVED_PROPS = {"key", "ref"}
+FIELD_TYPES = {"text", "email", "tel", "number", "textarea", "select", "checkbox"}
+DATA_PATH = re.compile(r"^(?:/[a-z0-9-]+){1,4}$")
 
 
 class ArchitecturePlanner(Agent):
@@ -96,6 +104,20 @@ def _list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+def _add_form(component: ComponentPlan, raw: list, dropped: list[str]) -> None:
+    fields = [f for f in raw if isinstance(f, dict) and PROP.match(str(f.get("name", "")))]
+    if any(f.get("type") == "password" or "password" in f["name"].lower() for f in fields):
+        # A sign-in needs accounts behind it. Sending passwords to a webhook would be worse than nothing.
+        dropped.append(f"form in {component.name}: sign-in is drawn, but not connected")
+        return
+    component.form = [
+        FormField(name=f["name"], type=f["type"] if f.get("type") in FIELD_TYPES else "text", required=f.get("required") is True)
+        for f in {f["name"]: f for f in fields}.values()
+    ]
+    if component.form:
+        component.interactive = True
+
+
 def check_plan(raw: dict, spec: DesignSpec) -> ArchitecturePlan:
     """Keep what the design supports, drop the rest."""
     dropped: list[str] = []
@@ -123,6 +145,10 @@ def check_plan(raw: dict, spec: DesignSpec) -> ArchitecturePlan:
             name=name, description=str(item.get("description") or ""), node_ids=node_ids,
             props=list({p.name: p for p in props}.values()), interactive=item.get("interactive") is True,
         )
+        _add_form(components[name], _list(item.get("form")), dropped)
+        path = item.get("data_path")
+        if isinstance(path, str) and DATA_PATH.match(path) and not components[name].interactive:
+            components[name].data_path = path
 
     proposed = {p.get("id"): p for p in _list(raw.get("pages")) if isinstance(p, dict)}
     for unknown in proposed.keys() - {p.id for p in spec.pages}:
@@ -131,7 +157,15 @@ def check_plan(raw: dict, spec: DesignSpec) -> ArchitecturePlan:
     routes = []
     for page in spec.pages:  # from the design, so no page is missing or added
         names = [n for n in _list(proposed.get(page.id, {}).get("components")) if isinstance(n, str)]
-        routes.append(RoutePlan(path=page.route, page_id=page.id, components=[n for n in dict.fromkeys(names) if n in components]))
+        label = str(proposed.get(page.id, {}).get("label") or page.name).strip()[:40]
+        routes.append(
+            RoutePlan(path=page.route, label=label, page_id=page.id, components=[n for n in dict.fromkeys(names) if n in components])
+        )
+
+    used = {name for route in routes for name in route.components}
+    for name in components.keys() - used:
+        dropped.append(f"component {name}: not used on any page")
+        del components[name]
 
     return ArchitecturePlan(
         title=str(raw.get("title") or spec.name), description=str(raw.get("description") or spec.description),

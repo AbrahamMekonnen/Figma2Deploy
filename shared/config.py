@@ -31,7 +31,7 @@ class Settings:
     github_owner: str = field(default_factory=lambda: _env("GITHUB_OWNER"))
 
     max_pages: int = field(default_factory=lambda: int(_env("MAX_PAGES", "8")))
-    max_fix_attempts: int = field(default_factory=lambda: int(_env("MAX_FIX_ATTEMPTS", "3")))
+    max_fix_attempts: int = field(default_factory=lambda: int(_env("MAX_FIX_ATTEMPTS", "7")))
     llm_concurrency: int = field(default_factory=lambda: int(_env("LLM_CONCURRENCY", "2")))
     build_timeout: int = field(default_factory=lambda: int(_env("BUILD_TIMEOUT", "300")))
     cors_origins: tuple = field(

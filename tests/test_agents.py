@@ -8,7 +8,7 @@ from agents.code_generator.main import CodeGenerator
 from agents.deployer.main import Deployer
 from agents.deployer.vercel_client import VercelClient, VercelError
 from agents.design_interpreter.main import DesignInterpreter
-from agents.validator.checks import Toolchain, check_conformance, parse_tsc, text_coverage
+from agents.validator.checks import Report, Toolchain, check_conformance, parse_tsc, text_coverage
 from agents.validator.main import Validator
 from shared.config import Settings
 from shared.llm import LLMClient, LLMError, parse_code, parse_json
@@ -29,8 +29,8 @@ async def run_until_generated(settings, store, llm):
 
 
 class PassingToolchain:
-    async def check(self, project):
-        return True, True, {}
+    async def check(self, project, after_build=None):
+        return Report({"types": True, "lint": True, "tests": True, "build": True})
 
 
 # --- Planner ---
@@ -96,12 +96,12 @@ async def test_text_coverage(settings, store):
     assert 0.8 < text_coverage(store, plan, spec) < 1.0
 
 
-async def test_validator_gives_up_after_the_limit(settings, store):
+async def test_validator_stops_when_repairs_change_nothing(settings, store):
     bad = 'import x from "left-pad";\nexport default function Hero() { return null }'
     llm = FakeLLM(first={"components/Hero.tsx": bad}, fixes={"components/Hero.tsx": bad})
     await run_until_generated(settings, store, llm)
     result = await Validator(settings, llm, PassingToolchain()).handle(CodeGenerated(pipeline_id=ID, files=[]), store)
-    assert not result.success and result.fix_attempts == 3 and llm.fixed == ["components/Hero.tsx"] * 3
+    assert not result.success and result.fix_attempts == 2 and llm.fixed == ["components/Hero.tsx"] * 2
     assert "left-pad" in result.errors[0]
 
 
@@ -190,5 +190,5 @@ async def test_generated_code_never_sees_our_keys(settings, tmp_path, monkeypatc
     tool.parent.mkdir(parents=True)
     tool.write_text("#!/bin/sh\nenv\n")
     tool.chmod(0o755)
-    code, output = await Toolchain(settings.toolchain_dir, 10)._run(tmp_path, "show")
+    code, output = await Toolchain(settings.toolchain_dir, 10).run(tmp_path, "show")
     assert code == 0 and "NODE_ENV=production" in output and "secret" not in output

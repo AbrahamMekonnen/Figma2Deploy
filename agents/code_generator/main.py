@@ -7,15 +7,11 @@ import hashlib
 import shutil
 
 from agents.code_generator.prompts import SYSTEM, component_prompt, page_prompt
-from agents.code_generator.scaffold import copy_assets, scaffold
+from agents.code_generator.scaffold import copy_assets, page_file, scaffold
 from shared.agent import Agent, main
 from shared.llm import LLM, LLMClient, parse_code
 from shared.schemas import ArchitecturePlan, ArchitecturePlanReady, CodeGenerated, DesignSpec, Topic
 from shared.storage import PipelineStore
-
-
-def page_file(route: str) -> str:
-    return "app/page.tsx" if route == "/" else f"app{route}/page.tsx"
 
 
 def generated_files(plan: ArchitecturePlan) -> list[str]:

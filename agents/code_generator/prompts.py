@@ -15,7 +15,7 @@ RULES = """Rules:
 - layout "row" or "column" is flex; gap, padding (top, right, bottom, left), justify and align come from the node.
 - Responsive: let sections fill the width, center content with a max width, stack rows on small screens. No fixed page widths.
 - Semantic HTML with accessible names: header, nav, main, section, footer, button, alt text, labels for inputs.
-- Import only from "react", "next/link", "next/image"{extra}. No other packages, no data fetching, no environment variables.
+- Import only from "react", "next/link", "next/image"{extra}. No other packages, no fetch() calls, no environment variables.
 - Site routes: {routes}. Link to these where the design clearly means them, otherwise use href="#".
 - Escape quotes and apostrophes in JSX text, for example with {{"It's"}}.
 - type "icon": draw a simple inline SVG of the same size and color, with aria-hidden."""
@@ -38,7 +38,30 @@ def _images(trees: list[dict], spec: DesignSpec) -> str:
 
 
 def _routes(plan: ArchitecturePlan) -> str:
-    return ", ".join(r.path for r in plan.routes)
+    return ", ".join(f"{r.path} ({r.label})" if r.label else r.path for r in plan.routes)
+
+
+def _behavior(component: ComponentPlan) -> str:
+    if component.form:
+        fields = ", ".join(f'{f.name} ({f.type}{", required" if f.required else ""})' for f in component.form)
+        return f"""
+It is a working form. Use native inputs with these exact name attributes: {fields}.
+Import {{ submitForm }} from "@/lib/forms". In onSubmit call event.preventDefault(), then
+const result = await submitForm("{component.form_name}", new FormData(event.currentTarget));
+result is {{ ok: boolean; message: string }}. Disable the button while sending, and show result.message in an element with role="status".
+"""
+    if component.data_path:
+        return f"""
+Its content comes from an API. Make it an async component, import {{ getData }} from "@/lib/api", and load the items with
+await getData("{component.data_path}", fallback), where fallback is a typed constant with exactly the content of the design.
+getData returns the type of fallback.
+"""
+    return ""
+
+
+def allowed_imports(component: ComponentPlan | None) -> list[str]:
+    extra = ["@/lib/forms"] if component and component.form else ["@/lib/api"] if component and component.data_path else []
+    return ["react", "next/link", "next/image", *extra]
 
 
 def component_prompt(component: ComponentPlan, plan: ArchitecturePlan, spec: DesignSpec) -> str:
@@ -51,7 +74,7 @@ def component_prompt(component: ComponentPlan, plan: ArchitecturePlan, spec: Des
 Purpose: {component.description or component.name}
 Props: {props_interface(component)}
 Export: export default function {component.name}(...). {client}
-
+{_behavior(component)}
 Design nodes that it draws{" (occurrences of the same component)" if len(trees) > 1 else ""}:
 {json.dumps(trees)}
 
@@ -59,7 +82,7 @@ Design nodes that it draws{" (occurrences of the same component)" if len(trees) 
 
 Site styles: {json.dumps(spec.styles)}
 
-{RULES.format(extra="", routes=_routes(plan))}"""
+{RULES.format(extra="".join(f', "{m}"' for m in allowed_imports(component)[3:]), routes=_routes(plan))}"""
 
 
 def page_prompt(route: RoutePlan, plan: ArchitecturePlan, spec: DesignSpec) -> str:
@@ -91,6 +114,8 @@ Page design:
 
 def fix_prompt(path: str, code: str, errors: list[str], plan: ArchitecturePlan) -> str:
     components = "\n".join(f"- @/components/{c.name}: {props_interface(c)}" for c in plan.components)
+    own = next((c for c in plan.components if path == f"components/{c.name}.tsx"), None)
+    imports = ", ".join(f'"{m}"' for m in allowed_imports(own))
     return f"""This file of a Next.js site does not pass its checks. Fix every error and change nothing else.
 
 File: {path}
@@ -100,7 +125,7 @@ Errors:
 Components in this project, with their props:
 {components or "- none"}
 
-Allowed imports: "react", "next/link", "next/image", and the components above.
+Allowed imports: {imports}, and the components above.
 
 ```tsx
 {code}```
