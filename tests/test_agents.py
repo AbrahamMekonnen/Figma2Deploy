@@ -5,6 +5,7 @@ import pytest
 
 from agents.architecture_planner.main import ArchitecturePlanner, check_plan
 from agents.code_generator.main import CodeGenerator
+from agents.deployer.github_client import GitHubClient
 from agents.deployer.main import Deployer
 from agents.deployer.vercel_client import VercelClient, VercelError
 from agents.design_interpreter.main import DesignInterpreter
@@ -160,6 +161,38 @@ async def test_deploys_once_and_waits_until_live(settings, store):
     again = await agent.handle(ValidationResult(pipeline_id=ID, success=True), store)
     assert first.url == again.url == "https://beanhouse.vercel.app"
     assert calls == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("vercel_has_access", [True, False])
+async def test_deploys_from_github_when_it_can(settings, store, vercel_has_access):
+    await run_until_generated(settings, store, FakeLLM())
+    sources, pushed = [], []
+
+    def github(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        pushed.append((request.method, request.url.path.rsplit("/", 1)[-1]))
+        if request.url.path == "/user/repos":
+            assert body["private"]
+            return httpx.Response(201, json={"id": 42, "default_branch": "main", "html_url": "https://github.com/me/site"})
+        return httpx.Response(201, json={"sha": "abc"})
+
+    def vercel(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sources.append("github" if "gitSource" in body else "files")
+        if "gitSource" in body:
+            assert body["gitSource"] == {"type": "github", "repoId": 42, "ref": "main"}
+            if not vercel_has_access:
+                return httpx.Response(400, json={"error": {"message": "Repository not found"}})
+        return httpx.Response(200, json={"id": "d1", "readyState": "READY", "url": "x.vercel.app"})
+
+    agent = Deployer(
+        settings, VercelClient("t", httpx.AsyncClient(transport=httpx.MockTransport(vercel))),
+        GitHubClient("t", "me", httpx.AsyncClient(transport=httpx.MockTransport(github))),
+    )
+    event = await agent.handle(ValidationResult(pipeline_id=ID, success=True), store)
+    assert (event.url, event.github_url) == ("https://x.vercel.app", "https://github.com/me/site")
+    assert sources == (["github"] if vercel_has_access else ["github", "files"])
+    assert pushed[0] == ("POST", "repos") and pushed[-1] == ("PATCH", "main")
 
 
 async def test_vercel_errors_are_readable():

@@ -136,6 +136,22 @@ def test_two_copies_of_the_api_do_not_lose_updates(tmp_path, postgres):
         copy.close()
 
 
+async def test_progress_survives_a_database_outage(settings, monkeypatch):
+    monkeypatch.setattr("api.main.RETRY_SECONDS", 0)
+    working, failures = StatusStore.apply, iter([True, True, False, True])
+
+    def apply(self, topic, event):
+        if next(failures, False):
+            raise ConnectionError("database is away")
+        return working(self, topic, event)
+
+    monkeypatch.setattr(StatusStore, "apply", apply)
+    async with running(settings, shared_memory_bus(), FakeLLM(), PassingToolchain()) as client:
+        started = await client.post("/pipelines", json={"figma_json": coffee_shop()})
+        state = await finish(client, started.json()["id"], 20)
+        assert state["stage"] == "completed" and len(state["history"]) == 6
+
+
 def test_live_updates(settings, database_url):
     """Through a real WebSocket, from the first event to the last."""
     settings = replace(settings, database_url=database_url)

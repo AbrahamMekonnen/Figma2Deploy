@@ -1,0 +1,16 @@
+# The base, plus a Datadog agent on every node.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: figma2deploy
+resources:
+  - ../base
+  - agent.yaml
+configMapGenerator:
+  - name: config
+    behavior: merge
+    literals:
+      - DD_AGENT_HOST=datadog-agent
+      - DD_ENV=production
+secretGenerator:
+  - name: datadog
+    envs: [datadog.env]

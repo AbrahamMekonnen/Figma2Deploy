@@ -6,3 +6,6 @@ frontend
 **/__pycache__
 .venv
 tests
+k8s
+observability
+docs

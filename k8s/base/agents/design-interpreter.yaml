@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: design-interpreter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: design-interpreter
+  template:
+    metadata:
+      labels:
+        app: design-interpreter
+        uses-kafka: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: design-interpreter
+          image: figma2deploy
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, agents.design_interpreter.main]
+          envFrom:
+            - configMapRef: {name: config}
+          env:
+            - name: FIGMA_TOKEN
+              valueFrom:
+                secretKeyRef: {name: keys, key: FIGMA_TOKEN, optional: true}
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GEMINI_API_KEY, optional: true}
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GROQ_API_KEY, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data

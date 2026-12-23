@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: deployer
+  template:
+    metadata:
+      labels:
+        app: deployer
+        uses-kafka: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: deployer
+          image: figma2deploy
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, agents.deployer.main]
+          envFrom:
+            - configMapRef: {name: config}
+          env:
+            - name: VERCEL_TOKEN
+              valueFrom:
+                secretKeyRef: {name: keys, key: VERCEL_TOKEN, optional: true}
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef: {name: keys, key: GITHUB_TOKEN, optional: true}
+            - name: GITHUB_OWNER
+              valueFrom:
+                secretKeyRef: {name: keys, key: GITHUB_OWNER, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data

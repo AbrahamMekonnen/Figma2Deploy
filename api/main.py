@@ -6,6 +6,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +21,7 @@ from shared.config import Settings
 from shared.schemas import FigmaIngest, Topic
 from shared.storage import PipelineStore
 
+RETRY_SECONDS = 2
 MAX_BODY = 25 * 1024 * 1024  # Figma JSON is large, but not this large
 
 log = logging.getLogger("api")
@@ -52,13 +54,19 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
 
     async def follow(app: FastAPI, subscription) -> None:
         async for message in subscription:
-            try:
-                if await asyncio.to_thread(app.state.status.apply, message.topic, message.value):
-                    changed, app.state.changed = app.state.changed, asyncio.Event()
-                    changed.set()  # wakes every open WebSocket
-                    await report(app, message.value["pipeline_id"])
-            except Exception:
-                log.exception("could not apply an event from %s", message.topic)
+            while True:
+                try:
+                    if await asyncio.to_thread(app.state.status.apply, message.topic, message.value):
+                        changed, app.state.changed = app.state.changed, asyncio.Event()
+                        changed.set()  # wakes every open WebSocket
+                        await report(app, message.value["pipeline_id"])
+                    break
+                except (KeyError, TypeError, ValueError):
+                    log.exception("skipping a malformed event from %s", message.topic.value)
+                    break
+                except Exception:  # the database is away: wait, or this progress would be lost
+                    log.exception("could not save an event from %s, trying again", message.topic.value)
+                    await asyncio.sleep(RETRY_SECONDS)
             await message.commit()
 
     @asynccontextmanager
@@ -92,8 +100,11 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
         return found
 
     @app.get("/health")
-    async def health() -> dict:
-        return {"status": "error" if app.state.follower.done() else "ok"}
+    async def health(response: Response) -> dict:
+        if app.state.follower.done():  # no longer hears from the agents, so it needs a restart
+            response.status_code = 503
+            return {"status": "error"}
+        return {"status": "ok"}
 
     @app.post("/pipelines", status_code=202)
     async def start(request: PipelineRequest) -> dict:
@@ -128,7 +139,8 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
         """Sends the pipeline each time it changes, until it is finished."""
         # Browsers do not apply CORS to WebSockets, so the origin is checked here.
         origin = socket.headers.get("origin")
-        if origin and origin not in settings.cors_origins:
+        same_site = origin and urlsplit(origin).netloc == socket.headers.get("host")
+        if origin and not same_site and origin not in settings.cors_origins:
             await socket.close(1008)
             return
         await socket.accept()
