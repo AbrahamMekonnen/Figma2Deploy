@@ -1,378 +1,222 @@
-import { useState, useRef } from "react";
+import { useEffect, useState } from "react";
+import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8001";
 
-const themes = {
-  dark: {
-    bg: "#0f0f0f", card: "#1a1a1a", border: "#2a2a2a",
-    text: "#f0f0f0", muted: "#888", accent: "#6366f1",
-    accentHover: "#4f46e5", success: "#22c55e", error: "#ef4444",
-  },
-  light: {
-    bg: "#f5f5f5", card: "#ffffff", border: "#e0e0e0",
-    text: "#111111", muted: "#666", accent: "#6366f1",
-    accentHover: "#4f46e5", success: "#16a34a", error: "#dc2626",
-  },
-};
+const AGENTS = [
+  { stage: "interpreting", name: "Design Interpreter", work: "Reads the pages, text, colors and images" },
+  { stage: "planning", name: "Architecture Planner", work: "Splits the design into routes and components" },
+  { stage: "generating", name: "Code Generator", work: "Writes the Next.js code" },
+  { stage: "validating", name: "Validator", work: "Type-checks and builds the site, and repairs errors" },
+  { stage: "deploying", name: "Deployer", work: "Publishes the site" },
+];
+const STAGES = [...AGENTS.map((a) => a.stage), "completed"];
 
-function buildPreviewHtml(reactCode) {
-  const cleanCode = reactCode
-    .replace(/^import\s+.*from\s+['"].*['"];?\n?/gm, '')
-    .replace(/^export\s+default\s+App;?\n?/gm, '');
+async function request(path, options) {
+  const res = await fetch(`${API}${path}`, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${res.status})`);
+  }
+  return body;
+}
 
-  return `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <style>* { margin:0; padding:0; box-sizing:border-box; }</style>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="text/babel">
-const { useState, useEffect, useRef } = React;
-${cleanCode}
-const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(React.createElement(App));
-    </script>
-  </body>
-</html>`;
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function result(stage, d) {
+  if (stage === "interpreting" && d.pages != null) return `${plural(d.pages, "page")}, ${plural(d.assets, "image")}`;
+  if (stage === "planning" && d.routes) return `${plural(d.routes.length, "route")}, ${plural(d.components.length, "component")}`;
+  if (stage === "generating" && d.files) return plural(d.files.length, "file");
+  if (stage === "validating" && d.text_coverage != null) {
+    return `${plural(d.fix_attempts, "repair")}, ${Math.round(d.text_coverage * 100)}% of the design's text found`;
+  }
+  return null;
+}
+
+function Progress({ pipeline }) {
+  const failed = pipeline.stage === "failed";
+  const now = STAGES.indexOf(pipeline.stage);
+  // A failed pipeline stopped at the first agent that has no result.
+  const failedAt = failed ? AGENTS.findIndex((a) => !result(a.stage, pipeline.details)) : -1;
+  const rejected = failed && pipeline.details.text_coverage != null;
+  const stopped = rejected ? 3 : failedAt;
+
+  return (
+    <ol className="agents" aria-live="polite">
+      {AGENTS.map((agent, i) => {
+        const state = failed
+          ? i < stopped ? "done" : i === stopped ? "failed" : "waiting"
+          : i < now ? "done" : i === now ? "active" : "waiting";
+        return (
+          <li key={agent.stage} className={state}>
+            <span className="dot" aria-hidden="true" />
+            <div>
+              <strong>{agent.name}</strong>
+              <span className="state">{state}</span>
+              <p>{(state === "done" && result(agent.stage, pipeline.details)) || agent.work}</p>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Files({ files }) {
+  const paths = Object.keys(files);
+  const [open, setOpen] = useState(paths.includes("app/page.tsx") ? "app/page.tsx" : paths[0]);
+  if (!paths.length) return null;
+  return (
+    <section className="card">
+      <label htmlFor="file">Generated code</label>
+      <select id="file" value={open} onChange={(e) => setOpen(e.target.value)}>
+        {paths.map((p) => <option key={p}>{p}</option>)}
+      </select>
+      <pre>{files[open]}</pre>
+    </section>
+  );
+}
+
+function StartForm({ onStart }) {
+  const [source, setSource] = useState("url");
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [json, setJson] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    const body = { project_name: name.trim() || "Untitled", description: description.trim() || null };
+    if (source === "url") {
+      body.figma_url = url.trim();
+    } else {
+      try {
+        body.figma_json = JSON.parse(json);
+      } catch {
+        setError("That is not valid JSON. Copy the whole export from Figma and try again.");
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      onStart(await request("/pipelines", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="card" onSubmit={submit}>
+      <div className="tabs" role="group" aria-label="Design source">
+        <button type="button" aria-pressed={source === "url"} onClick={() => setSource("url")}>Figma link</button>
+        <button type="button" aria-pressed={source === "json"} onClick={() => setSource("json")}>Figma JSON</button>
+      </div>
+      {source === "url" ? (
+        <>
+          <label htmlFor="url">Link to the Figma file</label>
+          <input id="url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.figma.com/design/..." />
+        </>
+      ) : (
+        <>
+          <label htmlFor="json">Design JSON, from a Figma export plugin or the REST API</label>
+          <textarea id="json" required rows={8} value={json} onChange={(e) => setJson(e.target.value)} placeholder='{"document": {...}}' />
+        </>
+      )}
+      <label htmlFor="name">Project name</label>
+      <input id="name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Same as in Figma" />
+      <label htmlFor="notes">Notes for the agents (optional)</label>
+      <input id="notes" maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Landing page for a coffee shop" />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? "Starting..." : "Build my site"}</button>
+    </form>
+  );
 }
 
 export default function App() {
   const [theme, setTheme] = useState("dark");
-  const t = themes[theme];
+  const [pipeline, setPipeline] = useState(null);
+  const [files, setFiles] = useState(null);
+  const [offline, setOffline] = useState(false);
 
-  const [jsonInput, setJsonInput] = useState("");
-  const [fileName, setFileName] = useState("Untitled");
-  const [step, setStep] = useState("idle");
-  const [interpretation, setInterpretation] = useState("");
-  const [generatedCode, setGeneratedCode] = useState("");
-  const [previewHtml, setPreviewHtml] = useState("");
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [deployUrl, setDeployUrl] = useState("");
+  const id = pipeline?.id;
+  const finished = ["completed", "failed"].includes(pipeline?.stage);
 
-  const interpretRef = useRef(null);
-  const codeRef = useRef(null);
+  useEffect(() => {
+    if (!id || finished) return;
+    const timer = setInterval(async () => {
+      try {
+        setPipeline(await request(`/pipelines/${id}`));
+        setOffline(false);
+      } catch {
+        setOffline(true);
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [id, finished]);
+
+  useEffect(() => {
+    if (!id || !finished) return;
+    request(`/pipelines/${id}/files`).then(setFiles).catch(() => setFiles({}));
+  }, [id, finished]);
 
   const reset = () => {
-    setStep("idle");
-    setInterpretation("");
-    setGeneratedCode("");
-    setPreviewHtml("");
-    setError("");
-    setJsonInput("");
-    setCopied(false);
-    setDeployUrl("");
+    setPipeline(null);
+    setFiles(null);
+    setOffline(false);
   };
-
-  const handleInterpret = async () => {
-    if (!jsonInput.trim()) {
-      setError("Please paste your Figma JSON first.");
-      return;
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonInput);
-    } catch {
-      setError("Invalid JSON — make sure you copied it correctly from Figma.");
-      return;
-    }
-
-    setStep("interpreting");
-    setError("");
-    setInterpretation("");
-
-    try {
-      const res = await fetch(`${API}/interpret`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ figma_data: parsed, file_name: fileName }),
-      });
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        setInterpretation(prev => {
-          const updated = prev + decoder.decode(value);
-          setTimeout(() => interpretRef.current?.scrollTo(0, interpretRef.current.scrollHeight), 0);
-          return updated;
-        });
-      }
-      setStep("interpreted");
-    } catch (e) {
-      setError("Interpretation failed: " + e.message);
-      setStep("idle");
-    }
-  };
-
-  const handleGenerate = async () => {
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonInput);
-    } catch {
-      setError("Invalid JSON.");
-      return;
-    }
-
-    setStep("generating");
-    setError("");
-    setGeneratedCode("");
-
-    try {
-      const res = await fetch(`${API}/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ figma_data: parsed, file_name: fileName }),
-      });
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let fullCode = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        fullCode += chunk;
-        setGeneratedCode(prev => {
-          const updated = prev + chunk;
-          setTimeout(() => codeRef.current?.scrollTo(0, codeRef.current.scrollHeight), 0);
-          return updated;
-        });
-      }
-
-      setPreviewHtml(buildPreviewHtml(fullCode));
-      setStep("preview");
-    } catch (e) {
-      setError("Code generation failed: " + e.message);
-      setStep("interpreted");
-    }
-  };
-
-  const handleDeploy = async () => {
-    setStep("deploying");
-    setError("");
-
-    try {
-      const res = await fetch(`${API}/deploy`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: generatedCode, file_name: fileName }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Deploy failed");
-
-      setDeployUrl(data.url);
-      setStep("done");
-    } catch (e) {
-      setError("Deploy failed: " + e.message);
-      setStep("preview");
-    }
-  };
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(generatedCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const s = {
-    app: { minHeight: "100vh", background: t.bg, color: t.text, fontFamily: "'Inter', sans-serif", padding: "32px 16px" },
-    container: { maxWidth: 900, margin: "0 auto" },
-    header: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 40 },
-    logo: { fontSize: 22, fontWeight: 700, color: t.accent },
-    themeBtn: { background: "none", border: `1px solid ${t.border}`, color: t.muted, padding: "6px 14px", borderRadius: 8, cursor: "pointer", fontSize: 13 },
-    card: { background: t.card, border: `1px solid ${t.border}`, borderRadius: 16, padding: 28, marginBottom: 20 },
-    label: { fontSize: 13, color: t.muted, marginBottom: 8, display: "block" },
-    input: { width: "100%", background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "10px 14px", color: t.text, fontSize: 14, outline: "none", boxSizing: "border-box" },
-    textarea: { width: "100%", background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: "12px 14px", color: t.text, fontSize: 12, fontFamily: "monospace", outline: "none", boxSizing: "border-box", resize: "vertical", minHeight: 160 },
-    btn: { background: t.accent, color: "#fff", border: "none", borderRadius: 10, padding: "12px 24px", fontSize: 15, fontWeight: 600, cursor: "pointer", width: "100%" },
-    btnOutline: { background: "none", color: t.text, border: `1px solid ${t.border}`, borderRadius: 10, padding: "10px 20px", fontSize: 14, fontWeight: 500, cursor: "pointer" },
-    btnSuccess: { background: t.success, color: "#fff", border: "none", borderRadius: 10, padding: "12px 24px", fontSize: 15, fontWeight: 600, cursor: "pointer", flex: 1 },
-    streamBox: { background: t.bg, border: `1px solid ${t.border}`, borderRadius: 10, padding: 16, fontSize: 13, lineHeight: 1.7, whiteSpace: "pre-wrap", maxHeight: 240, overflowY: "auto", fontFamily: "monospace" },
-    error: { background: "#2a0a0a", border: `1px solid ${t.error}`, borderRadius: 10, padding: "12px 16px", color: t.error, fontSize: 13, marginBottom: 16 },
-    stepRow: { display: "flex", gap: 8, marginBottom: 28 },
-    stepDot: (active, done) => ({ flex: 1, height: 4, borderRadius: 2, background: done ? t.success : active ? t.accent : t.border, transition: "background 0.3s" }),
-    iframe: { width: "100%", height: 500, border: "none", borderRadius: 10, background: "#fff" },
-    previewHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
-    deployBanner: { background: t.card, border: `1px solid ${t.border}`, borderRadius: 16, padding: 24, marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 },
-    deployBannerText: { fontSize: 15, fontWeight: 500, color: t.text },
-    deployBannerSub: { fontSize: 13, color: t.muted, marginTop: 4 },
-    successCard: { background: "#0a1f0a", border: `1px solid ${t.success}`, borderRadius: 16, padding: 28, textAlign: "center", marginBottom: 20 },
-    deployLink: { color: t.success, fontSize: 18, fontWeight: 700, wordBreak: "break-all" },
-  };
-
-  const stepsDone = {
-    interpret: ["interpreted", "generating", "preview", "deploying", "done"].includes(step),
-    generate: ["preview", "deploying", "done"].includes(step),
-    deploy: step === "done",
-  };
+  const details = pipeline?.details ?? {};
 
   return (
-    <div style={s.app}>
-      <div style={s.container}>
+    <div className="app" data-theme={theme}>
+      <main>
+        <header>
+          <h1>Figma2Deploy</h1>
+          <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Light" : "Dark"} mode</button>
+        </header>
 
-        <div style={s.header}>
-          <span style={s.logo}>⚡ Figma2Deploy</span>
-          <button style={s.themeBtn} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-            {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
-          </button>
-        </div>
+        {!pipeline && <StartForm onStart={setPipeline} />}
 
-        <div style={s.stepRow}>
-          <div style={s.stepDot(step === "interpreting", stepsDone.interpret)} />
-          <div style={s.stepDot(step === "generating", stepsDone.generate)} />
-          <div style={s.stepDot(["preview", "deploying"].includes(step), stepsDone.deploy)} />
-        </div>
-
-        {error && <div style={s.error}>⚠️ {error}</div>}
-
-        {/* Input section - hide after preview */}
-        {!["preview", "deploying", "done"].includes(step) && (
-          <>
-            <div style={s.card}>
-              <label style={s.label}>Project name</label>
-              <input
-                style={s.input}
-                value={fileName}
-                onChange={e => setFileName(e.target.value)}
-                placeholder="My Figma Project"
-                disabled={["interpreting", "generating"].includes(step)}
-              />
-            </div>
-            <div style={s.card}>
-              <label style={s.label}>
-                Paste Figma JSON — export via Figma Plugin → <strong>JSON Export</strong> → copy all
-              </label>
-              <textarea
-                style={s.textarea}
-                value={jsonInput}
-                onChange={e => setJsonInput(e.target.value)}
-                placeholder='{"document": {"id": "0:0", "name": "Document", ...}}'
-                disabled={["interpreting", "generating"].includes(step)}
-                rows={8}
-              />
-            </div>
-          </>
+        {pipeline && (
+          <section className="card">
+            <h2>{pipeline.name}</h2>
+            <Progress pipeline={pipeline} />
+            {offline && <p className="error" role="status">Lost contact with the server. Still trying.</p>}
+          </section>
         )}
 
-        {step === "idle" && (
-          <button style={s.btn} onClick={handleInterpret}>Analyze Design →</button>
+        {pipeline?.stage === "completed" && (
+          <section className="card result">
+            <h2>{details.url ? "Your site is live" : "Your site is ready"}</h2>
+            {details.url
+              ? <a className="live" href={details.url} target="_blank" rel="noreferrer">{details.url}</a>
+              : <p>The code passed every check. No Vercel token is set on the server, so it was not published.</p>}
+            {details.github_url && <p><a href={details.github_url} target="_blank" rel="noreferrer">View on GitHub</a></p>}
+          </section>
         )}
 
-        {["interpreting", "interpreted", "generating"].includes(step) && (
-          <div style={s.card}>
-            <label style={s.label}>
-              {step === "interpreting" ? "⏳ Agent 1 — Reading your design..." : "✅ Agent 1 — Interpretation"}
-            </label>
-            <div style={s.streamBox} ref={interpretRef}>{interpretation}</div>
+        {pipeline?.stage === "failed" && (
+          <section className="card error" role="alert">
+            <p>{details.error}</p>
+            {details.errors?.length > 0 && <pre>{details.errors.join("\n\n")}</pre>}
+          </section>
+        )}
+
+        {finished && (
+          <div className="actions">
+            {files && Object.keys(files).length > 0 && <a className="button" href={`${API}/pipelines/${id}/download`}>Download code</a>}
+            <button onClick={reset}>Start over</button>
           </div>
         )}
-
-        {step === "interpreted" && (
-          <button style={s.btn} onClick={handleGenerate}>Generate React Code →</button>
-        )}
-
-        {step === "generating" && (
-          <div style={s.card}>
-            <label style={s.label}>⏳ Agent 2 — Writing React code...</label>
-            <div style={s.streamBox} ref={codeRef}>{generatedCode}</div>
-          </div>
-        )}
-
-        {/* Preview + deploy prompt */}
-        {["preview", "deploying"].includes(step) && (
-          <>
-            <div style={s.card}>
-              <div style={s.previewHeader}>
-                <label style={{ ...s.label, marginBottom: 0 }}>🎨 Live Preview</label>
-                <div style={{ display: "flex", gap: 10 }}>
-                  <button style={s.btnOutline} onClick={handleCopy}>
-                    {copied ? "✅ Copied!" : "📋 Copy Code"}
-                  </button>
-                  <button style={s.btnOutline} onClick={reset}>↩ Start Over</button>
-                </div>
-              </div>
-              <iframe
-                style={s.iframe}
-                srcDoc={previewHtml}
-                sandbox="allow-scripts"
-                title="Preview"
-              />
-            </div>
-
-            <div style={s.deployBanner}>
-              <div>
-                <div style={s.deployBannerText}>🚀 Ready to go live?</div>
-                <div style={s.deployBannerSub}>Deploy your site instantly to Vercel for a shareable URL.</div>
-              </div>
-              <div style={{ display: "flex", gap: 10 }}>
-                <button
-                  style={{ ...s.btnOutline, opacity: step === "deploying" ? 0.5 : 1 }}
-                  onClick={reset}
-                  disabled={step === "deploying"}
-                >
-                  No thanks
-                </button>
-                <button
-                  style={{ ...s.btnSuccess, opacity: step === "deploying" ? 0.6 : 1, cursor: step === "deploying" ? "not-allowed" : "pointer" }}
-                  onClick={handleDeploy}
-                  disabled={step === "deploying"}
-                >
-                  {step === "deploying" ? "Deploying..." : "Deploy to Vercel →"}
-                </button>
-              </div>
-            </div>
-
-            <div style={s.card}>
-              <label style={s.label}>Generated React Code</label>
-              <div style={s.streamBox} ref={codeRef}>{generatedCode}</div>
-            </div>
-          </>
-        )}
-
-        {/* Success */}
-        {step === "done" && (
-          <>
-            <div style={s.card}>
-              <div style={s.previewHeader}>
-                <label style={{ ...s.label, marginBottom: 0 }}>🎨 Live Preview</label>
-                <div style={{ display: "flex", gap: 10 }}>
-                  <button style={s.btnOutline} onClick={handleCopy}>
-                    {copied ? "✅ Copied!" : "📋 Copy Code"}
-                  </button>
-                </div>
-              </div>
-              <iframe
-                style={s.iframe}
-                srcDoc={previewHtml}
-                sandbox="allow-scripts"
-                title="Preview"
-              />
-            </div>
-
-            <div style={s.successCard}>
-              <div style={{ fontSize: 40, marginBottom: 12 }}>🎉</div>
-              <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 8, color: t.success }}>Your site is live!</div>
-              <a href={deployUrl} target="_blank" rel="noreferrer" style={s.deployLink}>{deployUrl}</a>
-              <div style={{ marginTop: 20 }}>
-                <button style={{ ...s.btn, width: "auto", padding: "10px 28px" }} onClick={reset}>
-                  Start Over
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-
-      </div>
+        {files && <Files files={files} />}
+      </main>
     </div>
   );
 }
