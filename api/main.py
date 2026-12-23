@@ -5,6 +5,7 @@ import logging
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 from agents.design_interpreter.figma_client import FigmaError, file_key
 from agents.design_interpreter.figma_parser import DesignError, find_pages
 from api.status import FINISHED, StatusStore
+from shared import telemetry
 from shared.bus import Bus, KafkaBus
 from shared.config import Settings
 from shared.schemas import FigmaIngest, Topic
@@ -38,6 +40,15 @@ class PipelineRequest(BaseModel):
 
 def create_app(settings: Settings | None = None, bus: Bus | None = None) -> FastAPI:
     settings = settings or Settings()
+    telemetry.init("api")
+
+    async def report(app: FastAPI, pipeline_id: str) -> None:
+        """Metrics for a finished pipeline."""
+        state = await asyncio.to_thread(app.state.status.get, pipeline_id)
+        if state["stage"] in FINISHED:
+            took = datetime.fromisoformat(state["updated_at"]) - datetime.fromisoformat(state["created_at"])
+            telemetry.record("pipeline.duration", took.total_seconds(), result=state["stage"])
+            telemetry.count("pipeline.finished", result=state["stage"])
 
     async def follow(app: FastAPI, subscription) -> None:
         async for message in subscription:
@@ -45,6 +56,7 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
                 if await asyncio.to_thread(app.state.status.apply, message.topic, message.value):
                     changed, app.state.changed = app.state.changed, asyncio.Event()
                     changed.set()  # wakes every open WebSocket
+                    await report(app, message.value["pipeline_id"])
             except Exception:
                 log.exception("could not apply an event from %s", message.topic)
             await message.commit()
@@ -97,13 +109,14 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
         if request.figma_json:
             PipelineStore(settings.data_dir, pipeline_id).write_json("figma.json", request.figma_json)
         await asyncio.to_thread(app.state.status.create, pipeline_id, request.project_name)
-        await app.state.bus.publish(
-            Topic.FIGMA_INGEST,
-            FigmaIngest(
-                pipeline_id=pipeline_id, project_name=request.project_name,
-                figma_url=request.figma_url, description=request.description,
-            ),
-        )
+        with telemetry.span("pipeline.start", "POST /pipelines", pipeline_id=pipeline_id):
+            await app.state.bus.publish(
+                Topic.FIGMA_INGEST,
+                FigmaIngest(
+                    pipeline_id=pipeline_id, project_name=request.project_name,
+                    figma_url=request.figma_url, description=request.description,
+                ),
+            )
         return await pipeline(pipeline_id)
 
     @app.get("/pipelines/{pipeline_id}")

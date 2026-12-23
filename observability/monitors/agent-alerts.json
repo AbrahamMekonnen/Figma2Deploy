@@ -1,0 +1,68 @@
+[
+  {
+    "name": "[Figma2Deploy] Pipelines take too long",
+    "type": "query alert",
+    "query": "avg(last_15m):max:figma2deploy.pipeline.duration.95percentile{*} > 900",
+    "message": "Pipelines take over 15 minutes. Compare the agents on the dashboard, then open a slow trace.",
+    "tags": [
+      "project:figma2deploy"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 900,
+        "warning": 600
+      },
+      "notify_no_data": false,
+      "include_tags": true
+    }
+  },
+  {
+    "name": "[Figma2Deploy] Many pipelines fail",
+    "type": "query alert",
+    "query": "sum(last_1h):100 * sum:figma2deploy.pipeline.finished{result:failed}.as_count() / sum:figma2deploy.pipeline.finished{*}.as_count() > 30",
+    "message": "More than 30% of the pipelines of the last hour failed. Check the errors by agent.",
+    "tags": [
+      "project:figma2deploy"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 30,
+        "warning": 15
+      },
+      "notify_no_data": false,
+      "include_tags": true
+    }
+  },
+  {
+    "name": "[Figma2Deploy] An agent keeps failing",
+    "type": "query alert",
+    "query": "sum(last_10m):sum:figma2deploy.agent.errors{*} by {agent}.as_count() > 5",
+    "message": "{{agent.name}} failed more than 5 times in 10 minutes. Its messages are on the dead_letter topic.",
+    "tags": [
+      "project:figma2deploy"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 5
+      },
+      "notify_no_data": false,
+      "include_tags": true
+    }
+  },
+  {
+    "name": "[Figma2Deploy] LLM calls fail",
+    "type": "query alert",
+    "query": "sum(last_10m):sum:figma2deploy.llm.requests{result:error} by {provider}.as_count() > 20",
+    "message": "{{provider.name}} returns errors. The usual cause is a rate limit or an expired key.",
+    "tags": [
+      "project:figma2deploy"
+    ],
+    "options": {
+      "thresholds": {
+        "critical": 20
+      },
+      "notify_no_data": false,
+      "include_tags": true
+    }
+  }
+]

@@ -2,9 +2,10 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from shared import telemetry
 from shared.schemas import Event, Topic
 
 
@@ -13,6 +14,7 @@ class Message:
     topic: Topic
     value: dict
     commit: Callable[[], Awaitable[None]]
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 class Subscription(Protocol):
@@ -38,8 +40,8 @@ class _MemorySubscription:
         async def commit() -> None: ...
 
         while True:
-            topic, raw = await self.queue.get()
-            yield Message(topic, json.loads(raw), commit)
+            topic, raw, headers = await self.queue.get()
+            yield Message(topic, json.loads(raw), commit, headers)
 
     async def close(self) -> None: ...
 
@@ -58,7 +60,7 @@ class MemoryBus:
         raw = event.model_dump_json()  # serialize, so tests catch what Kafka would
         for (subscribed, _), sub in self._groups.items():
             if subscribed == topic:
-                await sub.queue.put((topic, raw))
+                await sub.queue.put((topic, raw, telemetry.headers()))
 
     async def subscribe(self, topics: list[Topic], group: str) -> _MemorySubscription:
         sub = _MemorySubscription()
@@ -84,7 +86,8 @@ class _KafkaSubscription:
                 value = json.loads(record.value)
             except ValueError:
                 value = {}  # rejected by the agent's schema, never blocks the topic
-            yield Message(Topic(record.topic), value, self.consumer.commit)
+            headers = {k: v.decode("utf-8", "replace") for k, v in record.headers or [] if v is not None}
+            yield Message(Topic(record.topic), value, self.consumer.commit, headers)
 
     async def close(self) -> None:
         await self.consumer.stop()
@@ -117,7 +120,8 @@ class KafkaBus:
     async def publish(self, topic: Topic, event: Event) -> None:
         # Keyed by pipeline, so one pipeline's events stay in order.
         await self.producer.send_and_wait(
-            topic.value, event.model_dump_json().encode(), key=event.pipeline_id.encode()
+            topic.value, event.model_dump_json().encode(), key=event.pipeline_id.encode(),
+            headers=[(k, v.encode()) for k, v in telemetry.headers().items()],
         )
 
     async def subscribe(self, topics: list[Topic], group: str) -> _KafkaSubscription:

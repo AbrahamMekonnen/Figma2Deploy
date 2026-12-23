@@ -1,0 +1,2 @@
+ddtrace>=4,<5
+datadog>=0.50,<1

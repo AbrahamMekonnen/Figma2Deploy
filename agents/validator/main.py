@@ -10,6 +10,7 @@ from agents.code_generator.main import generated_files
 from agents.code_generator.prompts import SYSTEM, component_prompt, fix_prompt, page_prompt
 from agents.validator.checks import Errors, Report, Toolchain, assign_test_errors, check_conformance, text_coverage
 from agents.validator.visual import compare
+from shared import telemetry
 from shared.agent import Agent, main
 from shared.llm import LLM, LLMClient, parse_code
 from shared.schemas import ArchitecturePlan, CodeGenerated, DesignSpec, Topic, ValidationResult
@@ -52,6 +53,9 @@ class Validator(Agent):
             errors=[f"{path}: {m}"[:600] if path else m[:600] for path, messages in report.errors.items() for m in messages][:20],
         )
         store.write_json("validation.json", result)
+        telemetry.record("agent.retries", attempts, agent=self.name)
+        if visual is not None:
+            telemetry.record("site.visual_match", visual)
         return result
 
     async def _check(self, store: PipelineStore, plan: ArchitecturePlan, spec: DesignSpec) -> tuple[Report, float | None]:
