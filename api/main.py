@@ -6,13 +6,13 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, model_validator
 
 from agents.design_interpreter.figma_client import FigmaError, file_key
 from agents.design_interpreter.figma_parser import DesignError, find_pages
-from api.status import StatusStore
+from api.status import FINISHED, StatusStore
 from shared.bus import Bus, KafkaBus
 from shared.config import Settings
 from shared.schemas import FigmaIngest, Topic
@@ -42,14 +42,17 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
     async def follow(app: FastAPI, subscription) -> None:
         async for message in subscription:
             try:
-                app.state.status.apply(message.topic, message.value)
+                if await asyncio.to_thread(app.state.status.apply, message.topic, message.value):
+                    changed, app.state.changed = app.state.changed, asyncio.Event()
+                    changed.set()  # wakes every open WebSocket
             except Exception:
                 log.exception("could not apply an event from %s", message.topic)
             await message.commit()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.status = StatusStore(settings.data_dir / "pipelines.db")
+        app.state.status = await asyncio.to_thread(StatusStore, settings.data_dir / "pipelines.db", settings.database_url)
+        app.state.changed = asyncio.Event()
         app.state.bus = bus or KafkaBus(settings.kafka_broker)
         await app.state.bus.start()
         subscription = await app.state.bus.subscribe(list(Topic), group="api")
@@ -59,6 +62,7 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
         await asyncio.gather(app.state.follower, return_exceptions=True)
         await subscription.close()
         await app.state.bus.stop()
+        app.state.status.close()
 
     app = FastAPI(title="Figma2Deploy", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
@@ -69,8 +73,8 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
             return Response("The design is too large.", status_code=413)
         return await call_next(request)
 
-    def pipeline(pipeline_id: str) -> dict:
-        found = app.state.status.get(pipeline_id)
+    async def pipeline(pipeline_id: str) -> dict:
+        found = await asyncio.to_thread(app.state.status.get, pipeline_id)
         if not found:
             raise HTTPException(404, "No such pipeline.")
         return found
@@ -92,7 +96,7 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
         pipeline_id = uuid.uuid4().hex[:12]
         if request.figma_json:
             PipelineStore(settings.data_dir, pipeline_id).write_json("figma.json", request.figma_json)
-        app.state.status.create(pipeline_id, request.project_name)
+        await asyncio.to_thread(app.state.status.create, pipeline_id, request.project_name)
         await app.state.bus.publish(
             Topic.FIGMA_INGEST,
             FigmaIngest(
@@ -100,22 +104,53 @@ def create_app(settings: Settings | None = None, bus: Bus | None = None) -> Fast
                 figma_url=request.figma_url, description=request.description,
             ),
         )
-        return app.state.status.get(pipeline_id)
+        return await pipeline(pipeline_id)
 
     @app.get("/pipelines/{pipeline_id}")
     async def status(pipeline_id: str) -> dict:
-        return pipeline(pipeline_id)
+        return await pipeline(pipeline_id)
+
+    @app.websocket("/pipelines/{pipeline_id}/live")
+    async def live(socket: WebSocket, pipeline_id: str) -> None:
+        """Sends the pipeline each time it changes, until it is finished."""
+        # Browsers do not apply CORS to WebSockets, so the origin is checked here.
+        origin = socket.headers.get("origin")
+        if origin and origin not in settings.cors_origins:
+            await socket.close(1008)
+            return
+        await socket.accept()
+        sent = None
+        try:
+            while True:
+                changed = app.state.changed  # taken before reading, so no change is missed
+                current = await asyncio.to_thread(app.state.status.get, pipeline_id)
+                if not current:
+                    await socket.close(1008, "No such pipeline.")
+                    return
+                if current != sent:
+                    await socket.send_json(current)
+                    sent = current
+                if current["stage"] in FINISHED:
+                    await socket.close()
+                    return
+                # Another copy of the API may receive the event, so look again now and then.
+                try:
+                    await asyncio.wait_for(changed.wait(), 2)
+                except asyncio.TimeoutError:
+                    pass
+        except WebSocketDisconnect:
+            pass
 
     @app.get("/pipelines/{pipeline_id}/files")
     async def files(pipeline_id: str) -> dict[str, str]:
         """The files the agents wrote, without the shared scaffold."""
-        pipeline(pipeline_id)
+        await pipeline(pipeline_id)
         store = PipelineStore(settings.data_dir, pipeline_id)
         return {p: store.read_file(p) for p in store.project_files() if p.endswith(".tsx")}
 
     @app.get("/pipelines/{pipeline_id}/download")
     async def download(pipeline_id: str) -> Response:
-        pipeline(pipeline_id)
+        await pipeline(pipeline_id)
         store = PipelineStore(settings.data_dir, pipeline_id)
         paths = store.project_files()
         if not paths:

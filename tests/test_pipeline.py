@@ -1,11 +1,15 @@
 """All five agents together, driven through the API."""
 import asyncio
 import io
+import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from agents.architecture_planner.main import ArchitecturePlanner
 from agents.code_generator.main import CodeGenerator
@@ -16,7 +20,7 @@ from api.main import create_app
 from api.status import StatusStore
 from shared.bus import KafkaBus, MemoryBus
 from shared.config import ROOT
-from shared.schemas import Topic
+from shared.schemas import DeployEvent, DesignSpecReady, Topic
 from tests.design import coffee_shop
 from tests.fakes import FILES, FakeLLM
 from tests.test_agents import PassingToolchain
@@ -100,12 +104,57 @@ async def test_bad_requests(settings, body, status):
         assert (await client.get("/pipelines/000000000000")).status_code == 404
 
 
-def test_progress_never_goes_backwards(tmp_path):
-    status = StatusStore(tmp_path / "s.db")
-    status.create("abc123def456", "x")
-    status.apply(Topic.CODE_GENERATED, {"pipeline_id": "abc123def456", "files": []})
-    status.apply(Topic.DESIGN_SPEC, {"pipeline_id": "abc123def456", "pages": 1})
-    assert status.get("abc123def456")["stage"] == "validating"
+@pytest.fixture(params=["sqlite", "postgres"])
+def database_url(request):
+    return "" if request.param == "sqlite" else request.getfixturevalue("postgres")
+
+
+def test_status_store(tmp_path, database_url):
+    status, id = StatusStore(tmp_path / "s.db", database_url), uuid.uuid4().hex[:12]
+    status.create(id, "It's 100%")
+    assert status.apply(Topic.CODE_GENERATED, {"pipeline_id": id, "files": []})
+    assert not status.apply(Topic.DESIGN_SPEC, {"pipeline_id": id, "pages": 1})  # late: never goes backwards
+    assert not status.apply(Topic.DESIGN_SPEC, {"pipeline_id": "000000000000"})
+    state = status.get(id)
+    assert (state["name"], state["stage"]) == ("It's 100%", "validating")
+    assert [h["stage"] for h in state["history"]] == ["interpreting", "validating"]
+    status.close()
+
+
+def test_two_copies_of_the_api_do_not_lose_updates(tmp_path, postgres):
+    from concurrent.futures import ThreadPoolExecutor
+
+    copies = [StatusStore(tmp_path / "unused", postgres) for _ in range(2)]
+    ids = [uuid.uuid4().hex[:12] for _ in range(25)]
+    for id in ids:
+        copies[0].create(id, "x")
+    events = [(Topic.DESIGN_SPEC, {"pages": 1}), (Topic.DESIGN_SPEC, {"assets": 2})]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda job: copies[job[1]].apply(events[job[1]][0], {"pipeline_id": job[0], **events[job[1]][1]}), [(i, n) for i in ids for n in (0, 1)]))
+    assert all(copies[0].get(i)["details"] == {"pages": 1, "assets": 2} for i in ids)
+    for copy in copies:
+        copy.close()
+
+
+def test_live_updates(settings, database_url):
+    """Through a real WebSocket, from the first event to the last."""
+    settings = replace(settings, database_url=database_url)
+    bus = MemoryBus()
+    with TestClient(create_app(settings, bus)) as client:
+        id = client.post("/pipelines", json={"figma_json": coffee_shop()}).json()["id"]
+        with client.websocket_connect(f"/pipelines/{id}/live", headers={"origin": "http://localhost:5173"}) as socket:
+            assert socket.receive_json()["stage"] == "interpreting"
+            client.portal.call(bus.publish, Topic.DESIGN_SPEC, DesignSpecReady(pipeline_id=id, pages=2, components=1, assets=0))
+            state = socket.receive_json()
+            assert state["stage"] == "planning" and state["details"]["pages"] == 2
+            client.portal.call(bus.publish, Topic.DEPLOY_EVENTS, DeployEvent(pipeline_id=id, success=True, url="https://x.test"))
+            assert socket.receive_json()["details"]["url"] == "https://x.test"
+            with pytest.raises(WebSocketDisconnect):  # closed by the server when finished
+                socket.receive_json()
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(f"/pipelines/{id}/live", headers={"origin": "https://evil.test"}):
+            pass
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect("/pipelines/000000000000/live") as socket:
+            socket.receive_json()
 
 
 @pytest.mark.build
