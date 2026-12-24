@@ -1,11 +1,15 @@
 """All five agents together, driven through the API."""
 import asyncio
 import io
+import uuid
 import zipfile
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from agents.architecture_planner.main import ArchitecturePlanner
 from agents.code_generator.main import CodeGenerator
@@ -16,9 +20,9 @@ from api.main import create_app
 from api.status import StatusStore
 from shared.bus import KafkaBus, MemoryBus
 from shared.config import ROOT
-from shared.schemas import Topic
+from shared.schemas import DeployEvent, DesignSpecReady, Topic
 from tests.design import coffee_shop
-from tests.fakes import FakeLLM
+from tests.fakes import FILES, FakeLLM
 from tests.test_agents import PassingToolchain
 
 
@@ -100,30 +104,97 @@ async def test_bad_requests(settings, body, status):
         assert (await client.get("/pipelines/000000000000")).status_code == 404
 
 
-def test_progress_never_goes_backwards(tmp_path):
-    status = StatusStore(tmp_path / "s.db")
-    status.create("abc123def456", "x")
-    status.apply(Topic.CODE_GENERATED, {"pipeline_id": "abc123def456", "files": []})
-    status.apply(Topic.DESIGN_SPEC, {"pipeline_id": "abc123def456", "pages": 1})
-    assert status.get("abc123def456")["stage"] == "validating"
+@pytest.fixture(params=["sqlite", "postgres"])
+def database_url(request):
+    return "" if request.param == "sqlite" else request.getfixturevalue("postgres")
+
+
+def test_status_store(tmp_path, database_url):
+    status, id = StatusStore(tmp_path / "s.db", database_url), uuid.uuid4().hex[:12]
+    status.create(id, "It's 100%")
+    assert status.apply(Topic.CODE_GENERATED, {"pipeline_id": id, "files": []})
+    assert not status.apply(Topic.DESIGN_SPEC, {"pipeline_id": id, "pages": 1})  # late: never goes backwards
+    assert not status.apply(Topic.DESIGN_SPEC, {"pipeline_id": "000000000000"})
+    state = status.get(id)
+    assert (state["name"], state["stage"]) == ("It's 100%", "validating")
+    assert [h["stage"] for h in state["history"]] == ["interpreting", "validating"]
+    status.close()
+
+
+def test_two_copies_of_the_api_do_not_lose_updates(tmp_path, postgres):
+    from concurrent.futures import ThreadPoolExecutor
+
+    copies = [StatusStore(tmp_path / "unused", postgres) for _ in range(2)]
+    ids = [uuid.uuid4().hex[:12] for _ in range(25)]
+    for id in ids:
+        copies[0].create(id, "x")
+    events = [(Topic.DESIGN_SPEC, {"pages": 1}), (Topic.DESIGN_SPEC, {"assets": 2})]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda job: copies[job[1]].apply(events[job[1]][0], {"pipeline_id": job[0], **events[job[1]][1]}), [(i, n) for i in ids for n in (0, 1)]))
+    assert all(copies[0].get(i)["details"] == {"pages": 1, "assets": 2} for i in ids)
+    for copy in copies:
+        copy.close()
+
+
+async def test_progress_survives_a_database_outage(settings, monkeypatch):
+    monkeypatch.setattr("api.main.RETRY_SECONDS", 0)
+    working, failures = StatusStore.apply, iter([True, True, False, True])
+
+    def apply(self, topic, event):
+        if next(failures, False):
+            raise ConnectionError("database is away")
+        return working(self, topic, event)
+
+    monkeypatch.setattr(StatusStore, "apply", apply)
+    async with running(settings, shared_memory_bus(), FakeLLM(), PassingToolchain()) as client:
+        started = await client.post("/pipelines", json={"figma_json": coffee_shop()})
+        state = await finish(client, started.json()["id"], 20)
+        assert state["stage"] == "completed" and len(state["history"]) == 6
+
+
+def test_live_updates(settings, database_url):
+    """Through a real WebSocket, from the first event to the last."""
+    settings = replace(settings, database_url=database_url)
+    bus = MemoryBus()
+    with TestClient(create_app(settings, bus)) as client:
+        id = client.post("/pipelines", json={"figma_json": coffee_shop()}).json()["id"]
+        with client.websocket_connect(f"/pipelines/{id}/live", headers={"origin": "http://localhost:5173"}) as socket:
+            assert socket.receive_json()["stage"] == "interpreting"
+            client.portal.call(bus.publish, Topic.DESIGN_SPEC, DesignSpecReady(pipeline_id=id, pages=2, components=1, assets=0))
+            state = socket.receive_json()
+            assert state["stage"] == "planning" and state["details"]["pages"] == 2
+            client.portal.call(bus.publish, Topic.DEPLOY_EVENTS, DeployEvent(pipeline_id=id, success=True, url="https://x.test"))
+            assert socket.receive_json()["details"]["url"] == "https://x.test"
+            with pytest.raises(WebSocketDisconnect):  # closed by the server when finished
+                socket.receive_json()
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(f"/pipelines/{id}/live", headers={"origin": "https://evil.test"}):
+            pass
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect("/pipelines/000000000000/live") as socket:
+            socket.receive_json()
 
 
 @pytest.mark.build
 @pytest.mark.skipif(not (ROOT / "toolchain/node_modules").exists(), reason="run `npm ci --ignore-scripts` in toolchain/")
 async def test_real_build_with_repairs(settings):
-    """tsc and `next build` for real. Two files start out broken and must be repaired."""
+    """The whole toolchain for real. One file is broken for each kind of check."""
     llm = FakeLLM(
         first={
-            "components/Hero.tsx": 'import { motion } from "framer-motion";\nexport default function Hero() { return <motion.h1 /> }',
-            "app/menu/page.tsx": 'import DrinkCard from "@/components/DrinkCard";\n\nexport default function Page() { return <DrinkCard title="Espresso" /> }',
+            "components/Hero.tsx": 'import { motion } from "framer-motion";\nexport default function Hero() { return <motion.h1 /> }',  # plan
+            "app/menu/page.tsx": FILES["app/menu/page.tsx"].replace("<Drinks />", '<Drinks title="x" />'),  # types
+            "components/Navbar.tsx": FILES["components/Navbar.tsx"].replace('<Link href="/">Home</Link>', '<a href="/">Home</a>'),  # lint
+            "components/ContactForm.tsx": FILES["components/ContactForm.tsx"].replace("<label>Email<", "<label>E-mail<").replace("Say hello", ""),
+            "components/Drinks.tsx": FILES["components/Drinks.tsx"].replace("{drink.name}</h2>", "</h2>"),  # tests
         }
     )
     async with running(settings, shared_memory_bus(), llm) as client:
         started = await client.post("/pipelines", json={"figma_json": coffee_shop()})
-        state = await finish(client, started.json()["id"], 400)
+        state = await finish(client, started.json()["id"], 500)
+        details = state["details"]
         assert state["stage"] == "completed", state
-        assert llm.fixed == ["components/Hero.tsx", "app/menu/page.tsx"]
-        assert state["details"]["fix_attempts"] == 2 and state["details"]["text_coverage"] == 1.0
+        assert details["checks"] == {"conformance": True, "types": True, "lint": True, "tests": True, "build": True}
+        assert llm.fixed[:3] == ["components/Hero.tsx", "app/menu/page.tsx", "components/Navbar.tsx"]
+        assert "components/Drinks.tsx" in llm.fixed[3:]
+        assert details["test_coverage"] >= 0.9
 
 
 @pytest.mark.kafka

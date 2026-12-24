@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import "./App.css";
 
-const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8001";
+// Empty when the web app and the API share an address, as they do in Docker and Kubernetes.
+const API = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8001";
 
 const AGENTS = [
   { stage: "interpreting", name: "Design Interpreter", work: "Reads the pages, text, colors and images" },
@@ -30,9 +31,36 @@ function result(stage, d) {
   if (stage === "planning" && d.routes) return `${plural(d.routes.length, "route")}, ${plural(d.components.length, "component")}`;
   if (stage === "generating" && d.files) return plural(d.files.length, "file");
   if (stage === "validating" && d.text_coverage != null) {
-    return `${plural(d.fix_attempts, "repair")}, ${Math.round(d.text_coverage * 100)}% of the design's text found`;
+    const parts = [plural(d.fix_attempts, "repair"), `${percent(d.text_coverage)} of the design's text found`];
+    if (d.test_coverage != null) parts.push(`${percent(d.test_coverage)} of the code tested`);
+    if (d.visual_match != null) parts.push(`looks ${percent(d.visual_match)} like the design`);
+    return parts.join(", ");
   }
   return null;
+}
+
+function percent(share) {
+  return `${Math.round(share * 100)}%`;
+}
+
+// How long a stage took, from the time that the next one began.
+function duration(history, stage) {
+  const i = history.findIndex((h) => h.stage === stage);
+  if (i < 0 || !history[i + 1]) return "";
+  const seconds = Math.round((new Date(history[i + 1].started_at) - new Date(history[i].started_at)) / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+const CHECKS = { conformance: "Matches the plan", types: "Types", lint: "Lint", tests: "Tests", build: "Production build" };
+
+function Checks({ checks }) {
+  return (
+    <ul className="checks">
+      {Object.entries(checks).map(([name, passed]) => (
+        <li key={name} className={passed ? "done" : "failed"}>{CHECKS[name] ?? name}: {passed ? "passed" : "failed"}</li>
+      ))}
+    </ul>
+  );
 }
 
 function Progress({ pipeline }) {
@@ -54,8 +82,9 @@ function Progress({ pipeline }) {
             <span className="dot" aria-hidden="true" />
             <div>
               <strong>{agent.name}</strong>
-              <span className="state">{state}</span>
+              <span className="state">{state} {duration(pipeline.history ?? [], agent.stage)}</span>
               <p>{(state === "done" && result(agent.stage, pipeline.details)) || agent.work}</p>
+              {agent.stage === "validating" && pipeline.details.checks && <Checks checks={pipeline.details.checks} />}
             </div>
           </li>
         );
@@ -151,15 +180,37 @@ export default function App() {
 
   useEffect(() => {
     if (!id || finished) return;
-    const timer = setInterval(async () => {
+    let stopped = false;
+    let timer;
+    let socket;
+
+    const update = (state) => {
+      if (stopped) return;
+      setPipeline(state);
+      setOffline(false);
+    };
+    // Some networks block WebSockets, so ask again now and then while there is none.
+    const ask = async () => {
       try {
-        setPipeline(await request(`/pipelines/${id}`));
-        setOffline(false);
+        update(await request(`/pipelines/${id}`));
       } catch {
-        setOffline(true);
+        if (!stopped) setOffline(true);
       }
-    }, 1500);
-    return () => clearInterval(timer);
+      if (!stopped) timer = setTimeout(connect, 2000);
+    };
+    const connect = () => {
+      const url = new URL(`${API}/pipelines/${id}/live`, window.location.href);
+      url.protocol = url.protocol.replace("http", "ws");
+      socket = new WebSocket(url);
+      socket.onmessage = (event) => update(JSON.parse(event.data));
+      socket.onclose = () => !stopped && ask();
+    };
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      socket.close();
+    };
   }, [id, finished]);
 
   useEffect(() => {

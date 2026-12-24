@@ -1,9 +1,16 @@
 """GitHub REST API: put a generated project in a new private repository."""
 import base64
+from typing import NamedTuple
 
 import httpx
 
 API = "https://api.github.com"
+
+
+class Repository(NamedTuple):
+    id: int
+    branch: str
+    url: str
 
 
 class GitHubClient:
@@ -17,8 +24,8 @@ class GitHubClient:
         res.raise_for_status()
         return res.json()
 
-    async def push(self, name: str, files: dict[str, bytes]) -> str:
-        """Create the repository with all files in one commit. Returns its URL."""
+    async def push(self, name: str, files: dict[str, bytes]) -> Repository:
+        """Create the repository with all files in one commit."""
         repo = await self._call("POST", "/user/repos", {"name": name, "private": True, "auto_init": True})
         base = f"/repos/{self.owner}/{name}"
         tree = []
@@ -28,4 +35,4 @@ class GitHubClient:
         root = await self._call("POST", f"{base}/git/trees", {"tree": tree})
         commit = await self._call("POST", f"{base}/git/commits", {"message": "Generate site from Figma design", "tree": root["sha"], "parents": []})
         await self._call("PATCH", f"{base}/git/refs/heads/{repo['default_branch']}", {"sha": commit["sha"], "force": True})
-        return repo["html_url"]
+        return Repository(repo["id"], repo["default_branch"], repo["html_url"])

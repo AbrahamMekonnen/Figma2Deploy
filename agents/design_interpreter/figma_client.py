@@ -36,12 +36,12 @@ class FigmaClient:
         res.raise_for_status()
         return res.json()
 
-    async def export_images(self, key: str, node_ids: list[str], folder: Path) -> dict[str, str]:
+    async def export_images(self, key: str, node_ids: list[str], folder: Path, scale: int = 2) -> dict[str, str]:
         """Save nodes as PNG. Returns node id -> file name, for those that worked."""
         if not node_ids:
             return {}
         res = await self.http.get(
-            f"{API}/images/{key}", headers=self.headers, params={"ids": ",".join(node_ids), "format": "png", "scale": 2}
+            f"{API}/images/{key}", headers=self.headers, params={"ids": ",".join(node_ids), "format": "png", "scale": scale}
         )
         res.raise_for_status()
         folder.mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,7 @@ class FigmaClient:
             except httpx.HTTPError as exc:
                 log.warning("could not export %s: %s", node_id, exc)
                 continue
-            name = re.sub(r"[^A-Za-z0-9]+", "-", node_id).strip("-") + ".png"
+            name = re.sub(r"[^A-Za-z0-9]", "-", node_id) + ".png"
             (folder / name).write_bytes(image.content)
             saved[node_id] = name
         return saved

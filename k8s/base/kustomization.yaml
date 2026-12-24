@@ -1,0 +1,36 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: figma2deploy
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: figma2deploy
+resources:
+  - namespace.yaml
+  - storage.yaml
+  - kafka.yaml
+  - postgres.yaml
+  - api.yaml
+  - web.yaml
+  - agents/design-interpreter.yaml
+  - agents/architecture-planner.yaml
+  - agents/code-generator.yaml
+  - agents/validator.yaml
+  - agents/deployer.yaml
+  - network.yaml
+configMapGenerator:
+  - name: config
+    literals:
+      - KAFKA_BROKER=kafka:9092
+      - MAX_FIX_ATTEMPTS=7
+# Copy secrets.env.example to secrets.env and fill it in. Git ignores it.
+secretGenerator:
+  - name: keys
+    envs: [secrets.env]
+# To use a registry, change newName, for example to ghcr.io/you/figma2deploy.
+images:
+  - name: figma2deploy
+    newTag: latest
+  - name: figma2deploy-validator
+    newTag: latest
+  - name: figma2deploy-web
+    newTag: latest

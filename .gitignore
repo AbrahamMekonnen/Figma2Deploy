@@ -20,3 +20,6 @@ next-env.d.ts
 # Pipeline output
 data/
 toolchain/work/
+
+# Kubernetes keys
+k8s/**/*.env

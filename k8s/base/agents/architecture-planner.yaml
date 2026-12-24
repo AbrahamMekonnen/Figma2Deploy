@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: architecture-planner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: architecture-planner
+  template:
+    metadata:
+      labels:
+        app: architecture-planner
+        uses-kafka: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: architecture-planner
+          image: figma2deploy
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, agents.architecture_planner.main]
+          envFrom:
+            - configMapRef: {name: config}
+          env:
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GEMINI_API_KEY, optional: true}
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GROQ_API_KEY, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data

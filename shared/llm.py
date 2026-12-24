@@ -7,6 +7,7 @@ from typing import Protocol
 
 import httpx
 
+from shared import telemetry
 from shared.config import Settings
 
 log = logging.getLogger("llm")
@@ -40,14 +41,19 @@ class LLMClient:
         for name, call in self.providers:
             for attempt in range(4):
                 try:
-                    return await call(prompt, system, json_mode)
+                    with telemetry.span("llm.call", name), telemetry.timed("llm.latency", provider=name):
+                        answer = await call(prompt, system, json_mode)
+                    telemetry.count("llm.requests", provider=name, result="success")
+                    return answer
                 except httpx.HTTPStatusError as exc:
                     status = exc.response.status_code
                     failures.append(f"{name}: HTTP {status}")
                     if status not in RETRYABLE:
+                        telemetry.count("llm.requests", provider=name, result="error")
                         break
                 except (httpx.TransportError, LLMError) as exc:
                     failures.append(f"{name}: {type(exc).__name__}: {exc}")
+                telemetry.count("llm.requests", provider=name, result="error")
                 if attempt < 3:
                     await asyncio.sleep(self.backoff * 2**attempt)
             log.warning("%s unavailable, last error: %s", name, failures[-1])
@@ -65,7 +71,10 @@ class LLMClient:
             json=body,
         )
         res.raise_for_status()
-        candidate = (res.json().get("candidates") or [{}])[0]
+        body = res.json()
+        usage = body.get("usageMetadata") or {}
+        self._count_tokens("gemini", usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
+        candidate = (body.get("candidates") or [{}])[0]
         parts = candidate.get("content", {}).get("parts", [])
         text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         return self._complete(text, candidate.get("finishReason"), ok="STOP")
@@ -81,8 +90,16 @@ class LLMClient:
             json=body,
         )
         res.raise_for_status()
-        choice = res.json()["choices"][0]
+        body = res.json()
+        usage = body.get("usage") or {}
+        self._count_tokens("groq", usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        choice = body["choices"][0]
         return self._complete(choice["message"].get("content") or "", choice.get("finish_reason"), ok="stop")
+
+    @staticmethod
+    def _count_tokens(provider: str, read: int | None, written: int | None) -> None:
+        telemetry.count("llm.tokens_used", read or 0, provider=provider, kind="input")
+        telemetry.count("llm.tokens_used", written or 0, provider=provider, kind="output")
 
     @staticmethod
     def _complete(text: str, reason: str | None, ok: str) -> str:

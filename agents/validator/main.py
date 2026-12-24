@@ -1,12 +1,16 @@
 """Agent 4. Checks the generated project and repairs it.
 
-Conformance to the plan, then types, then a real production build. Errors go back
-to the LLM one file at a time, for a limited number of rounds. Only a project that
-passes everything is deployed.
+Conformance to the plan, types, lint, tests, then a real production build. Errors go
+back to the LLM one file at a time, for a limited number of rounds. Only a project
+that passes everything is deployed. A visual comparison is added to the report.
 """
+from pathlib import Path
+
 from agents.code_generator.main import generated_files
 from agents.code_generator.prompts import SYSTEM, component_prompt, fix_prompt, page_prompt
-from agents.validator.checks import Errors, Toolchain, check_conformance, text_coverage
+from agents.validator.checks import Errors, Report, Toolchain, assign_test_errors, check_conformance, text_coverage
+from agents.validator.visual import compare
+from shared import telemetry
 from shared.agent import Agent, main
 from shared.llm import LLM, LLMClient, parse_code
 from shared.schemas import ArchitecturePlan, CodeGenerated, DesignSpec, Topic, ValidationResult
@@ -28,30 +32,48 @@ class Validator(Agent):
         spec = store.read_model("design_spec.json", DesignSpec)
         plan = store.read_model("architecture_plan.json", ArchitecturePlan)
 
-        attempts = 0
+        attempts, seen = 0, []
         while True:
-            conforms, types, build, errors = await self._check(store, plan)
-            if not errors or attempts == self.settings.max_fix_attempts:
+            report, visual = await self._check(store, plan, spec)
+            if not report.errors or attempts == self.settings.max_fix_attempts:
                 break
+            if seen[-2:] == [report.errors] * 2:
+                self.log.info("[%s] two repairs changed nothing, giving up", event.pipeline_id)
+                break
+            seen.append(report.errors)
             attempts += 1
-            self.log.info("[%s] fix %d: %s", event.pipeline_id, attempts, ", ".join(errors) or "project")
-            await self._fix(store, plan, spec, errors)
+            self.log.info("[%s] fix %d: %s", event.pipeline_id, attempts, ", ".join(report.errors) or "project")
+            await self._fix(store, plan, spec, report.errors)
 
+        conforms = report.checks["conformance"]
         result = ValidationResult(
-            pipeline_id=event.pipeline_id, success=not errors, conformance_passed=conforms, types_passed=types,
-            build_passed=build, fix_attempts=attempts,
+            pipeline_id=event.pipeline_id, success=not report.errors, checks=report.checks, fix_attempts=attempts,
             text_coverage=text_coverage(store, plan, spec) if conforms else 0.0,
-            errors=[f"{path}: {m}"[:600] if path else m[:600] for path, messages in errors.items() for m in messages][:20],
+            test_coverage=report.test_coverage, visual_match=visual,
+            errors=[f"{path}: {m}"[:600] if path else m[:600] for path, messages in report.errors.items() for m in messages][:20],
         )
         store.write_json("validation.json", result)
+        telemetry.record("agent.retries", attempts, agent=self.name)
+        if visual is not None:
+            telemetry.record("site.visual_match", visual)
         return result
 
-    async def _check(self, store: PipelineStore, plan: ArchitecturePlan) -> tuple[bool, bool, bool, Errors]:
+    async def _check(self, store: PipelineStore, plan: ArchitecturePlan, spec: DesignSpec) -> tuple[Report, float | None]:
         # First, because this also decides whether the code is fit to be run.
         if errors := check_conformance(store, plan):
-            return False, False, False, errors
-        types, build, errors = await self.toolchain.check(store.project)
-        return True, types, build, errors
+            return Report({"conformance": False}, errors), None
+
+        visual = None
+
+        async def look(built: Path) -> None:
+            nonlocal visual
+            visual = await compare(built, store, plan, spec)
+
+        report = await self.toolchain.check(store.project, look)
+        report.checks = {"conformance": True, **report.checks}
+        if report.checks.get("tests") is False:
+            report.errors = assign_test_errors(report.errors, store, plan, spec)
+        return report, visual
 
     async def _fix(self, store: PipelineStore, plan: ArchitecturePlan, spec: DesignSpec, errors: Errors) -> None:
         ours = generated_files(plan)

@@ -1,0 +1,11 @@
+# The generated projects. Several pods write here, so the storage class must
+# support ReadWriteMany: Filestore on GKE, EFS on EKS. Minikube's default works.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 10Gi

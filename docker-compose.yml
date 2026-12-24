@@ -1,5 +1,7 @@
 x-agent: &agent
-  build: .
+  build:
+    context: .
+    target: app
   restart: unless-stopped
   volumes: [data:/data]
   depends_on:
@@ -8,6 +10,7 @@ x-agent: &agent
 
 x-kafka-env: &kafka-env
   KAFKA_BROKER: kafka:9092
+  DD_AGENT_HOST: ${DD_AGENT_HOST:-}
 
 x-llm-env: &llm-env
   <<: *kafka-env
@@ -51,11 +54,37 @@ services:
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$topic --partitions 3 || exit 1
         done
 
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: figma2deploy
+      POSTGRES_USER: figma2deploy
+      POSTGRES_PASSWORD: figma2deploy  # reachable only from the other containers
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U figma2deploy"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    build: frontend
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [api]
+
   api:
     <<: *agent
     ports: ["127.0.0.1:8001:8001"]
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
     environment:
       <<: *kafka-env
+      DATABASE_URL: postgresql://figma2deploy:figma2deploy@postgres/figma2deploy
       FIGMA_TOKEN: ${FIGMA_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
 
@@ -84,7 +113,7 @@ services:
       target: validator
     environment:
       <<: *llm-env
-      MAX_FIX_ATTEMPTS: ${MAX_FIX_ATTEMPTS:-3}
+      MAX_FIX_ATTEMPTS: ${MAX_FIX_ATTEMPTS:-7}
 
   deployer:
     <<: *agent
@@ -95,5 +124,18 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_OWNER: ${GITHUB_OWNER:-}
 
+  # Optional: docker compose --profile datadog up, with DD_AGENT_HOST=datadog and DD_API_KEY in .env
+  datadog:
+    image: gcr.io/datadoghq/agent:7
+    profiles: [datadog]
+    environment:
+      DD_API_KEY: ${DD_API_KEY:-}
+      DD_SITE: ${DD_SITE:-datadoghq.com}
+      DD_HOSTNAME: figma2deploy
+      DD_APM_ENABLED: "true"
+      DD_APM_NON_LOCAL_TRAFFIC: "true"
+      DD_DOGSTATSD_NON_LOCAL_TRAFFIC: "true"
+
 volumes:
   data:
+  postgres:

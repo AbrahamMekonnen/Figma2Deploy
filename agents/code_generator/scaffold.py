@@ -4,7 +4,15 @@ import re
 import shutil
 from pathlib import Path
 
+from agents.code_generator import site_files
 from shared.schemas import ArchitecturePlan, DesignSpec
+
+STATIC_CODE = {"app/layout.tsx", "app/not-found.tsx", "app/error.tsx", "app/api/forms/[form]/route.ts", "lib/forms.ts", "lib/api.ts"}
+
+
+def page_file(route: str) -> str:
+    return "app/page.tsx" if route == "/" else f"app{route}/page.tsx"
+
 
 NEXT_CONFIG = """/** @type {import('next').NextConfig} */
 const nextConfig = {};
@@ -71,11 +79,14 @@ export default function RootLayout({{ children }}: {{ children: ReactNode }}) {{
 
 def readme(plan: ArchitecturePlan) -> str:
     title = " ".join(plan.title.split())
-    return f"# {title}\n\nGenerated from a Figma design by Figma2Deploy.\n\n```bash\nnpm install\nnpm run dev\n```\n"
+    text = f"# {title}\n\nGenerated from a Figma design by Figma2Deploy.\n\n```bash\nnpm install\nnpm run dev\nnpm test\n```\n"
+    if site_files.env_example(plan).strip():
+        text += "\nSome parts need a setting to work fully. See `.env.example`.\n"
+    return text
 
 
 def scaffold(plan: ArchitecturePlan, spec: DesignSpec, toolchain: Path) -> dict[str, str]:
-    return {
+    files = {
         "package.json": (toolchain / "package.json").read_text("utf-8"),
         "package-lock.json": (toolchain / "package-lock.json").read_text("utf-8"),
         "tsconfig.json": json.dumps(TSCONFIG, indent=2) + "\n",
@@ -84,8 +95,22 @@ def scaffold(plan: ArchitecturePlan, spec: DesignSpec, toolchain: Path) -> dict[
         "app/globals.css": globals_css(spec),
         "app/layout.tsx": layout_tsx(plan, spec),
         "README.md": readme(plan),
-        ".gitignore": "node_modules/\n.next/\nnext-env.d.ts\n*.tsbuildinfo\n",
+        ".gitignore": "node_modules/\n.next/\ncoverage/\nnext-env.d.ts\n*.tsbuildinfo\n.env*.local\n",
+        "eslint.config.mjs": site_files.ESLINT_CONFIG,
+        "vitest.config.mjs": site_files.VITEST_CONFIG,
+        "tests/site.test.mjs": site_files.site_test(plan, spec, page_file),
+        "app/not-found.tsx": site_files.NOT_FOUND,
+        "app/error.tsx": site_files.ERROR,
     }
+    if any(c.form for c in plan.components):
+        files["lib/forms.ts"] = site_files.LIB_FORMS
+        files["app/api/forms/[form]/route.ts"] = site_files.forms_route(plan)
+        files["tests/forms.test.mjs"] = site_files.forms_test(plan)
+    if any(c.data_path for c in plan.components):
+        files["lib/api.ts"] = site_files.LIB_API
+    if (env := site_files.env_example(plan)).strip():
+        files[".env.example"] = env
+    return files
 
 
 def copy_assets(source: Path, project: Path) -> None:

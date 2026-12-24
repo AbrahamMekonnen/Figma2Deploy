@@ -1,0 +1,87 @@
+# Pods accept only the connections listed here. This needs a network plugin
+# that enforces policies, such as Calico or Cilium.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-incoming
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web
+spec:
+  podSelector:
+    matchLabels: {app: web}
+  ingress:
+    - ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api
+spec:
+  podSelector:
+    matchLabels: {app: api}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: web}
+      ports: [{port: 8001}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka
+spec:
+  podSelector:
+    matchLabels: {app: kafka}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {uses-kafka: "true"}
+      ports: [{port: 9092}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+spec:
+  podSelector:
+    matchLabels: {app: postgres}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: api}
+      ports: [{port: 5432}]
+---
+# The validator runs generated code. It may reach Kafka, the LLM APIs over
+# HTTPS, and nothing else inside the cluster or the network around it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: validator-outgoing
+spec:
+  podSelector:
+    matchLabels: {app: validator}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - podSelector:
+            matchLabels: {app: kafka}
+      ports: [{port: 9092}]
+    - to:
+        - podSelector:
+            matchLabels: {app: datadog-agent}
+      ports: [{port: 8126}, {port: 8125, protocol: UDP}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports: [{port: 443}]

@@ -19,13 +19,17 @@ class VercelClient:
         self.poll_seconds, self.timeout = poll_seconds, timeout
 
     async def deploy(self, name: str, files: dict[str, bytes]) -> str:
-        """Returns the public URL."""
-        body = {
-            "name": name,
-            "target": "production",
-            "projectSettings": {"framework": "nextjs"},
+        """Upload the files. Returns the public URL."""
+        return await self._create(name, {
             "files": [{"file": p, "data": base64.b64encode(c).decode(), "encoding": "base64"} for p, c in files.items()],
-        }
+        })
+
+    async def deploy_from_github(self, name: str, repository_id: int, branch: str) -> str:
+        """Build from a repository. Needs Vercel's GitHub app to have access to it."""
+        return await self._create(name, {"gitSource": {"type": "github", "repoId": repository_id, "ref": branch}})
+
+    async def _create(self, name: str, source: dict) -> str:
+        body = {"name": name, "target": "production", "projectSettings": {"framework": "nextjs"}, **source}
         res = await self.http.post(f"{API}/v13/deployments", headers=self.headers, json=body)
         deployment = self._read(res)
 

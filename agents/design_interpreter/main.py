@@ -5,6 +5,7 @@ its route, and what its sections are.
 """
 import json
 import re
+from pathlib import Path
 
 from agents.design_interpreter.figma_client import FigmaClient, file_key
 from agents.design_interpreter.figma_parser import (
@@ -70,6 +71,8 @@ class DesignInterpreter(Agent):
             styles=styles(trees),
             assets=await self._assets(key, trees, store),
         )
+        if key:
+            await self._export(key, [t["id"] for t in trees], store.frames, scale=1)  # for the visual check
         store.write_json("design_spec.json", spec)
         return DesignSpecReady(
             pipeline_id=event.pipeline_id, pages=len(spec.pages), components=len(spec.components), assets=len(spec.assets)
@@ -118,16 +121,18 @@ class DesignInterpreter(Agent):
 
     async def _assets(self, key: str | None, trees: list[dict], store: PipelineStore) -> list[Asset]:
         nodes = images(trees)
-        exported = {}
-        if key and nodes:
-            try:
-                exported = await self.figma.export_images(key, [n["id"] for n in nodes], store.assets)
-            except Exception as exc:  # images are worth having, not worth failing for
-                self.log.warning("image export failed: %s", exc)
+        exported = await self._export(key, [n["id"] for n in nodes], store.assets) if key else {}
         return [
             Asset(node_id=n["id"], name=n["name"], width=round(n.get("w", 0)), height=round(n.get("h", 0)), file=exported.get(n["id"]))
             for n in nodes
         ]
+
+    async def _export(self, key: str, node_ids: list[str], folder: Path, scale: int = 2) -> dict[str, str]:
+        try:
+            return await self.figma.export_images(key, node_ids, folder, scale)
+        except Exception as exc:  # images are worth having, not worth failing for
+            self.log.warning("image export failed: %s", exc)
+            return {}
 
 
 if __name__ == "__main__":

@@ -62,11 +62,11 @@ class CodeGenerated(Event):
 
 class ValidationResult(Event):
     success: bool
-    conformance_passed: bool = False
-    types_passed: bool = False
-    build_passed: bool = False
+    checks: dict[str, bool] = {}  # check -> passed, in the order they ran
     fix_attempts: int = 0
-    text_coverage: float = 0.0
+    text_coverage: float = 0.0  # share of the design's texts found in the code
+    test_coverage: float | None = None  # share of generated lines that the tests run
+    visual_match: float | None = None  # rough likeness to the Figma frames
     errors: list[str] = []
 
 
@@ -123,16 +123,29 @@ class Prop(BaseModel):
     optional: bool = False
 
 
+class FormField(BaseModel):
+    name: str
+    type: str = "text"
+    required: bool = False
+
+
 class ComponentPlan(BaseModel):
     name: str
     description: str = ""
     node_ids: list[str]
     props: list[Prop] = []
     interactive: bool = False
+    form: list[FormField] = []  # fields, when the component is a form
+    data_path: str | None = None  # API path, when its content would come from a database
+
+    @property
+    def form_name(self) -> str:
+        return re.sub(r"(?<!^)(?=[A-Z])", "-", self.name).lower()
 
 
 class RoutePlan(BaseModel):
     path: str
+    label: str = ""  # its name in the site's navigation
     page_id: str
     components: list[str] = []
 

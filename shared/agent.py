@@ -4,6 +4,7 @@ import logging
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
+from shared import telemetry
 from shared.bus import Bus, KafkaBus
 from shared.config import Settings
 from shared.schemas import DeadLetter, Event, Topic
@@ -31,35 +32,43 @@ class Agent(ABC):
             ready.set()
         try:
             async for message in subscription:
-                await self._process(bus, message.value)
+                await self._process(bus, message.value, message.headers)
                 # Commit last: a crash mid-work means the message is redelivered.
                 await message.commit()
         finally:
             await subscription.close()
 
-    async def _process(self, bus: Bus, value: dict) -> None:
+    async def _process(self, bus: Bus, value: dict, headers: dict[str, str]) -> None:
         try:
             event = self.event_type.model_validate(value)
         except ValueError as exc:
             self.log.error("dropping malformed message: %s", exc)
             return
-        try:
-            self.log.info("[%s] started", event.pipeline_id)
-            result = await self.handle(event, PipelineStore(self.settings.data_dir, event.pipeline_id))
-            if result:
-                await bus.publish(self.produces, result)
-            self.log.info("[%s] finished", event.pipeline_id)
-        except Exception as exc:  # one bad design must not stop the agent
-            self.log.exception("[%s] failed", event.pipeline_id)
-            await bus.publish(
-                Topic.DEAD_LETTER,
-                DeadLetter(pipeline_id=event.pipeline_id, agent=self.name, error=str(exc)[:500] or type(exc).__name__),
-            )
+        # Everything below, publishing included, belongs to the trace of this design.
+        with telemetry.span("agent.handle", self.name, headers, pipeline_id=event.pipeline_id) as span:
+            try:
+                self.log.info("[%s] started", event.pipeline_id)
+                with telemetry.timed("agent.processing_time", agent=self.name):
+                    result = await self.handle(event, PipelineStore(self.settings.data_dir, event.pipeline_id))
+                if result:
+                    await bus.publish(self.produces, result)
+                self.log.info("[%s] finished", event.pipeline_id)
+            except Exception as exc:  # one bad design must not stop the agent
+                self.log.exception("[%s] failed", event.pipeline_id)
+                telemetry.count("agent.errors", agent=self.name)
+                if span:
+                    span.set_exc_info(type(exc), exc, exc.__traceback__)
+                await bus.publish(
+                    Topic.DEAD_LETTER,
+                    DeadLetter(pipeline_id=event.pipeline_id, agent=self.name, error=str(exc)[:500] or type(exc).__name__),
+                )
 
 
 def main(agent_type: type[Agent]) -> None:
     """Entry point for running one agent as its own process, on Kafka."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    telemetry.init(agent_type.name)
 
     async def _run() -> None:
         settings = Settings()

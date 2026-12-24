@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: datadog-agent
+spec:
+  internalTrafficPolicy: Local  # each pod talks to the agent on its own node
+  selector:
+    app: datadog-agent
+  ports:
+    - {name: traces, port: 8126}
+    - {name: metrics, port: 8125, protocol: UDP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: datadog-agent
+spec:
+  podSelector:
+    matchLabels: {app: datadog-agent}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {uses-kafka: "true"}
+      ports: [{port: 8126}, {port: 8125, protocol: UDP}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: datadog-agent
+spec:
+  selector:
+    matchLabels:
+      app: datadog-agent
+  template:
+    metadata:
+      labels:
+        app: datadog-agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: agent
+          image: gcr.io/datadoghq/agent:7
+          ports:
+            - {containerPort: 8126}
+            - {containerPort: 8125, protocol: UDP}
+          env:
+            - name: DD_API_KEY
+              valueFrom:
+                secretKeyRef: {name: datadog, key: DD_API_KEY}
+            - {name: DD_SITE, value: datadoghq.com}
+            - name: DD_HOSTNAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+            - {name: DD_APM_ENABLED, value: "true"}
+            - {name: DD_APM_NON_LOCAL_TRAFFIC, value: "true"}
+            - {name: DD_DOGSTATSD_NON_LOCAL_TRAFFIC, value: "true"}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}

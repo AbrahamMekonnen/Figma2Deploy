@@ -21,6 +21,8 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(_env("DATA_DIR", str(ROOT / "data"))))
     toolchain_dir: Path = field(default_factory=lambda: Path(_env("TOOLCHAIN_DIR", str(ROOT / "toolchain"))))
 
+    database_url: str = field(default_factory=lambda: _env("DATABASE_URL"), repr=False)  # empty: a SQLite file
+
     figma_token: str = field(default_factory=lambda: _env("FIGMA_TOKEN"), repr=False)
     gemini_api_key: str = field(default_factory=lambda: _env("GEMINI_API_KEY"), repr=False)
     gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-3.6-flash"))
@@ -31,7 +33,7 @@ class Settings:
     github_owner: str = field(default_factory=lambda: _env("GITHUB_OWNER"))
 
     max_pages: int = field(default_factory=lambda: int(_env("MAX_PAGES", "8")))
-    max_fix_attempts: int = field(default_factory=lambda: int(_env("MAX_FIX_ATTEMPTS", "3")))
+    max_fix_attempts: int = field(default_factory=lambda: int(_env("MAX_FIX_ATTEMPTS", "7")))
     llm_concurrency: int = field(default_factory=lambda: int(_env("LLM_CONCURRENCY", "2")))
     build_timeout: int = field(default_factory=lambda: int(_env("BUILD_TIMEOUT", "300")))
     cors_origins: tuple = field(

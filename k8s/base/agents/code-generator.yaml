@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: code-generator
+  template:
+    metadata:
+      labels:
+        app: code-generator
+        uses-kafka: "true"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: code-generator
+          image: figma2deploy
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, agents.code_generator.main]
+          envFrom:
+            - configMapRef: {name: config}
+          env:
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GEMINI_API_KEY, optional: true}
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef: {name: keys, key: GROQ_API_KEY, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data

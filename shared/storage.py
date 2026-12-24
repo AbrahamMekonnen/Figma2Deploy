@@ -3,6 +3,8 @@
     data/<pipeline_id>/
         figma.json  design_spec.json  architecture_plan.json  deploy.json
         assets/     images exported from Figma
+        frames/     each page as Figma draws it
+        screenshots/  each page as the generated site draws it
         project/    the generated Next.js app
 """
 import json
@@ -16,7 +18,7 @@ from shared.schemas import PIPELINE_ID
 
 T = TypeVar("T", bound=BaseModel)
 
-IGNORED = {"node_modules", ".next", ".git"}
+IGNORED = {"node_modules", ".next", ".git", "coverage"}
 
 
 class PipelineStore:
@@ -26,6 +28,8 @@ class PipelineStore:
         self.root = Path(data_dir) / pipeline_id
         self.project = self.root / "project"
         self.assets = self.root / "assets"
+        self.frames = self.root / "frames"  # the design, as Figma draws it
+        self.screenshots = self.root / "screenshots"  # the generated site
 
     # Documents
 
